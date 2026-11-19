@@ -2,9 +2,10 @@
 
 namespace ErnestDefoe\Garrison\Api\Controller;
 
+use ErnestDefoe\Garrison\Model\ConsoleLine;
 use ErnestDefoe\Garrison\Model\Server;
 use Flarum\Http\RequestUtil;
-use Illuminate\Database\ConnectionInterface;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -22,56 +23,51 @@ use Psr\Http\Server\RequestHandlerInterface;
  */
 class ConsoleController implements RequestHandlerInterface
 {
-    public function __construct(
-        protected ConnectionInterface $db
-    ) {
-    }
+    public const MAX_LINES = 500;
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         $actor = RequestUtil::getActor($request);
-
-        if (! $actor->hasPermission('garrison.console') && ! $actor->hasPermission('garrison.manage')) {
-            return new JsonResponse(['errors' => [['code' => 'not_permitted']]], 403);
-        }
-
-        $server = Server::query()->find((int) ($request->getQueryParams()['id'] ?? 0));
-
-        if ($server === null) {
-            return new JsonResponse(['errors' => [['code' => 'not_found']]], 404);
-        }
-
         $params = $request->getQueryParams();
 
-        /**
-         * 🚨 `since` is an id, not a timestamp. Two lines can share a second —
-         * a server that logs six things at once is completely ordinary — and
-         * paging by time either repeats them or drops them. An id is
-         * unambiguous.
-         */
-        $since = isset($params['since']) ? (int) $params['since'] : 0;
-        $limit = min(500, max(1, (int) ($params['limit'] ?? 200)));
+        /** @var Server $server */
+        $server = Server::query()->entitled()->findOrFail((int) ($params['id'] ?? 0));
 
-        $query = $this->db->table('garrison_console')
-            ->where('agent_id', $server->agent_id)
-            ->where('server_ref', $server->ref);
-
-        if ($since > 0) {
-            $rows = $query->where('id', '>', $since)->orderBy('id')->limit($limit)->get();
-        } else {
-            // The first read wants the MOST RECENT lines, then shown oldest
-            // first — the bottom of a console is where the interesting part is.
-            $rows = $query->orderByDesc('id')->limit($limit)->get()->reverse()->values();
+        // A server the actor cannot see is "not found", not "forbidden".
+        if (! $actor->can('view', $server)) {
+            throw new ModelNotFoundException();
         }
 
+        $actor->assertCan('console', $server);
+
         return new JsonResponse([
-            'lines' => $rows->map(fn ($r) => [
-                'id' => (int) $r->id,
-                'at' => $r->at,
-                'text' => $r->text,
-                'stderr' => (bool) $r->stderr,
-            ])->all(),
-            'canSend' => $actor->hasPermission('garrison.console') || $actor->hasPermission('garrison.manage'),
+            'lines' => $this->lines($server, (int) ($params['since'] ?? 0), (int) ($params['limit'] ?? 200))
+                ->map(fn (ConsoleLine $line) => [
+                    'id' => $line->id,
+                    'at' => $line->at->toIso8601String(),
+                    'text' => $line->text,
+                    'stderr' => $line->stderr,
+                ])->all(),
+            'canSend' => $actor->can('console', $server),
         ]);
+    }
+
+    /**
+     * 🚨 `since` is an id, not a timestamp: two lines can share a second, and
+     * paging by time either repeats them or drops them. The first read (no
+     * `since`) wants the MOST RECENT lines, shown oldest first.
+     *
+     * @return \Illuminate\Support\Collection<int, ConsoleLine>
+     */
+    protected function lines(Server $server, int $since, int $limit)
+    {
+        $query = ConsoleLine::query()
+            ->where('agent_id', $server->agent_id)
+            ->where('server_ref', $server->ref)
+            ->limit(min(self::MAX_LINES, max(1, $limit)));
+
+        return $since > 0
+            ? $query->where('id', '>', $since)->orderBy('id')->get()->toBase()
+            : $query->orderByDesc('id')->get()->reverse()->values()->toBase();
     }
 }

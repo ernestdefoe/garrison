@@ -7,7 +7,6 @@ use ErnestDefoe\Garrison\Agent\Dispatcher;
 use ErnestDefoe\Garrison\Model\Incident;
 use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Notification\Alerts;
-use Flarum\User\User;
 
 /**
  * The remediation ladder: decide whether to act on an unhealthy server, and
@@ -56,7 +55,7 @@ class Ladder
      *
      * @return string|null what was done, for logging. Null means nothing.
      */
-    public function evaluate(Server $server, User $actor): ?string
+    public function evaluate(Server $server): ?string
     {
         /**
          * 🚨 NULL IS NOT UNHEALTHY. This very nearly restarted a live Valheim
@@ -103,7 +102,7 @@ class Ladder
             return null; // still might be a hiccup
         }
 
-        return $this->act($server, $actor);
+        return $this->act($server);
     }
 
     /**
@@ -149,7 +148,7 @@ class Ladder
         return null;
     }
 
-    protected function act(Server $server, User $actor): ?string
+    protected function act(Server $server): ?string
     {
         /**
          * 🚨 Checked BEFORE opening an incident, and the order is the bug.
@@ -201,7 +200,7 @@ class Ladder
             return 'abandoned incident '.$incident->id;
         }
 
-        $this->dispatcher->queue($actor, $server, 'server.restart', [], 'health');
+        $this->dispatcher->queueAsSystem($server, 'server.restart', [], 'health');
 
         $incident->restarts = (int) $incident->restarts + 1;
         $incident->appendAction(sprintf('restart #%d queued (%s)', $incident->restarts, $server->healthSummaryText() ?: 'unready'));

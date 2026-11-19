@@ -2,50 +2,35 @@
 
 namespace ErnestDefoe\Garrison\Api\Resource;
 
+use Carbon\Carbon;
+use ErnestDefoe\Garrison\Access\ServerPolicy;
+use ErnestDefoe\Garrison\Game\Catalog;
 use ErnestDefoe\Garrison\Model\Server;
+use Flarum\Api\Context;
+use Flarum\Api\Endpoint;
 use Flarum\Api\Resource\AbstractDatabaseResource;
 use Flarum\Api\Schema;
+use Flarum\Api\Sort\SortColumn;
+use Illuminate\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Tobyz\JsonApiServer\Context as BaseContext;
 
 /**
- * A JSON:API type for servers, existing almost entirely so that notifications
- * can serialize.
+ * Servers as a JSON:API type: the admin panel's list and settings, and the
+ * subject of Garrison's notifications.
  *
- * 🚨 WITHOUT THIS FILE, /api/notifications RETURNS 500 — FOR EVERY USER.
+ * 🚨 Registered even on a forum that never opens the admin panel: without a
+ * resource for the notification subject model, /api/notifications returns 500
+ * for EVERY user the moment a notification exists (core maps each subject model
+ * to a type, and a model with none becomes a null type).
  *
- * Not "Garrison's notifications don't render". The whole endpoint. Flarum's
- * NotificationResource declares its `subject` relationship over the union of
- * every blueprint's subject model:
+ * Readers see the public face only (name, game, state, health). The join
+ * details and settings are visible to, and writable by, `garrison.manage`.
+ * The forum's own status page reads /api/garrison/servers instead, which shapes
+ * each row for the actor (join details for the chosen group, probe detail for
+ * staff) in one request for every widget on the page.
  *
- *     Schema\Relationship\ToOne::make('subject')->collection($this->subjectTypes())
- *
- * and `subjectTypes()` maps each model through `JsonApi::typesForModels()`,
- * which yields NULL for any model with no registered resource. The null sits
- * harmlessly in that array until something actually resolves the relationship,
- * at which point:
- *
- *     TypeError: JsonApi::getCollection(): Argument #1 ($type) must be of type
- *     string, null given
- *
- * — and the notifications list dies. Not Garrison's row: the request. The
- * moment the first incident fires, every recipient's notification dropdown is
- * broken, and nothing in Garrison's own logs says why.
- *
- * It is worth being precise about how this hides. The extension installs,
- * migrates, pairs an agent, controls servers, takes backups and runs the whole
- * health ladder without touching this code path. It only breaks once a
- * notification EXISTS — which on a healthy forum is the day of the first
- * outage, which is the day the product is finally doing its job. This exact
- * bug already shipped once, in Giveaways, and was found the same way: not by a
- * test, but by a 500 on a page that had nothing to do with the feature.
- *
- * So: registered here, with no endpoints. Garrison's frontend reads servers
- * through the plain-JSON controllers at /api/garrison/servers, which shape the
- * payload per-actor (join details, probe detail, stats provenance). Declaring
- * endpoints here would add a second, differently-gated way to read the same
- * rows — two answers to one question, which is how a gate ends up open on one
- * of them.
+ * @extends AbstractDatabaseResource<Server>
  */
 class ServerResource extends AbstractDatabaseResource
 {
@@ -60,50 +45,129 @@ class ServerResource extends AbstractDatabaseResource
     }
 
     /**
-     * 🚨 The same single rule the list endpoint uses, not a second one.
-     *
-     * `is_public` decides whether a server can be seen to exist; `garrison.view`
-     * means "may also see the ones that are not public". A subject relationship
-     * is a way to read a row, so it answers to the same question — otherwise
-     * including a notification's subject becomes a way around the list's gate.
+     * The same rule as the status page (ServerPolicy::view): public servers
+     * for everybody, the rest for `garrison.view`. Including a notification's
+     * subject is a way to read a row, so it answers to the same gate.
      */
     public function scope(Builder $query, BaseContext $context): void
     {
-        $actor = $context->getActor();
-
-        if (! $actor->hasPermission('garrison.view')) {
+        if (! ServerPolicy::allows($context->getActor(), 'viewDetail')) {
             $query->where('is_public', true);
         }
     }
 
-    /**
-     * No endpoints. See the class docblock: this type exists to be
-     * serializable, not to be fetched.
-     */
     public function endpoints(): array
     {
-        return [];
+        return [
+            Endpoint\Index::make()
+                ->authenticated()
+                ->can('garrison.manage')
+                ->defaultSort('name')
+                ->paginate(100, 500),
+            Endpoint\Update::make()
+                ->authenticated()
+                ->can('manage'),
+        ];
     }
 
-    /**
-     * 🚨 Deliberately the PUBLIC face of a server and nothing else.
-     *
-     * No join address, no password, no join code, no probe detail. Those are
-     * gated per-actor in ListServersController, and a field list here has no
-     * access to that reasoning — so anything whose visibility depends on who is
-     * asking simply is not in it. A notification says which server broke and
-     * how; it does not need to hand over the way in.
-     */
     public function fields(): array
     {
         return [
-            Schema\Str::make('name'),
+            Schema\Str::make('name')->writable($this->managing(...))->minLength(1)->maxLength(255),
             Schema\Str::make('ref'),
             Schema\Str::make('game')->nullable(),
             Schema\Str::make('state')->nullable(),
             Schema\Str::make('health')->property('health_state')->nullable(),
             Schema\Str::make('iconUrl')->property('icon_url')->nullable(),
-            Schema\Boolean::make('isPublic')->property('is_public'),
+            Schema\Boolean::make('isPublic')->writable($this->managing(...)),
+            ...$this->managerFields(),
         ];
+    }
+
+    /**
+     * 🚨 What only `garrison.manage` sees and sets. An allow-list: `state`,
+     * `health`, `ref` and the agent are the agent's to report, and an admin
+     * writing them would put the forum out of step with the host.
+     *
+     * @return array<int, \Tobyz\JsonApiServer\Schema\Field\Field>
+     */
+    protected function managerFields(): array
+    {
+        $fields = [
+            Schema\Integer::make('agentId'),
+            Schema\Str::make('driver')->nullable(),
+            Schema\Boolean::make('needsAttention'),
+            Schema\Str::make('gameName')->get(fn (Server $s) => Catalog::name($s->game))->nullable(),
+            Schema\Boolean::make('canFetchLogo')->get(fn (Server $s) => Catalog::artworkCandidates($s->game) !== []),
+            Schema\Boolean::make('autoRemediate')->writable(),
+            // Clamped: a typo must not mean a backup every few seconds.
+            Schema\Integer::make('backupEveryHours')->writable()->min(0)->max(24 * 30),
+            Schema\Integer::make('joinGroupId')->writable()->nullable(),
+            $this->optionalText('joinAddress', 255),
+            $this->optionalText('joinPassword', 255),
+            $this->optionalText('joinCode', 64),
+
+            /*
+             * 🚨 Write-only, and the only way needs_attention is ever cleared.
+             * The ladder never re-arms itself: it gave up because restarting
+             * did not help, and a person has to say "I have looked".
+             */
+            Schema\Boolean::make('clearAttention')
+                ->writable()
+                ->visible(false)
+                ->set(function (Server $server, mixed $value) {
+                    if ($value) {
+                        $server->needs_attention = false;
+                        $server->unready_polls = 0;
+                        $server->unready_since = null;
+                        $server->last_remediation_at = null;
+                    }
+                }),
+        ];
+
+        foreach ($fields as $field) {
+            if ($field->name !== 'clearAttention') {
+                $field->visible($this->managing(...));
+            }
+        }
+
+        return $fields;
+    }
+
+    /** A text setting where an empty value means "not set". */
+    protected function optionalText(string $name, int $max): Schema\Str
+    {
+        return Schema\Str::make($name)
+            ->writable()
+            ->nullable()
+            ->maxLength($max)
+            ->set(function (Server $server, ?string $value) use ($name) {
+                $value = $value === null ? '' : trim($value);
+                $server->{Str::snake($name)} = $value === '' ? null : $value;
+            });
+    }
+
+    /** Called as ($model, $context), or ($context) where there is no model. */
+    protected function managing(mixed $modelOrContext, ?Context $context = null): bool
+    {
+        $context ??= $modelOrContext;
+
+        return $context instanceof Context && ServerPolicy::allows($context->getActor(), 'manage');
+    }
+
+    public function sorts(): array
+    {
+        return [SortColumn::make('name')];
+    }
+
+    /**
+     * @param Server $model
+     * @param Context $context
+     */
+    public function update(object $model, BaseContext $context): object
+    {
+        $model->updated_at = Carbon::now();
+
+        return parent::update($model, $context);
     }
 }

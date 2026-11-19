@@ -24,10 +24,18 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property \Carbon\Carbon $created_at
  * @property \Carbon\Carbon|null $updated_at
  * @property-read \Illuminate\Database\Eloquent\Collection<int, Server> $servers
+ * @property-read int|null $servers_count
  */
 class GarrisonAgent extends AbstractModel
 {
     protected $table = 'garrison_agents';
+
+    /**
+     * The plaintext token, set only on the instance Pairing just created, so
+     * the Create response can show it once. A declared property, never an
+     * attribute, so it can never be saved.
+     */
+    public ?string $plainToken = null;
 
     protected $casts = [
         'last_seen_at' => 'datetime',

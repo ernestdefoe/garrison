@@ -4,7 +4,7 @@ namespace ErnestDefoe\Garrison\Game;
 
 use Carbon\Carbon;
 use ErnestDefoe\Garrison\Model\Server;
-use GuzzleHttp\ClientInterface;
+use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\RequestOptions;
@@ -62,7 +62,9 @@ class Artwork
 
     public function __construct(
         protected Factory $filesystem,
-        protected ClientInterface $http,
+        // A client of our own, never a container-wide ClientInterface
+        // binding, which would change it for every extension.
+        protected Client $http,
         protected Queue $queue,
         protected Repository $cache,
         protected LoggerInterface $log
@@ -253,22 +255,28 @@ class Artwork
             return null;
         }
 
-        // 🚨 The type comes from the BYTES. Not the URL's extension, not any
-        // header the far end chose to send — both are somebody else's strings.
-        $info = @getimagesizefromstring($bytes);
+        $extension = self::imageExtension($bytes);
 
-        $allowed = [
+        return $extension === null ? null : [$bytes, $extension];
+    }
+
+    /**
+     * 🚨 What kind of image these bytes are, from the BYTES: not a URL's
+     * extension, a filename, or a header somebody else chose to send. Null for
+     * anything that is not PNG, JPEG, GIF or WebP.
+     */
+    public static function imageExtension(string $bytes): ?string
+    {
+        // Too short to hold any image header (getimagesize warns on these).
+        $info = strlen($bytes) < 16 ? false : getimagesizefromstring($bytes);
+
+        return match ($info === false ? null : $info[2]) {
             IMAGETYPE_PNG => 'png',
             IMAGETYPE_JPEG => 'jpg',
             IMAGETYPE_GIF => 'gif',
             IMAGETYPE_WEBP => 'webp',
-        ];
-
-        if ($info === false || ! isset($allowed[$info[2]])) {
-            return null;
-        }
-
-        return [$bytes, $allowed[$info[2]]];
+            default => null,
+        };
     }
 
     /**

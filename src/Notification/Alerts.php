@@ -17,6 +17,8 @@ use Psr\Log\LoggerInterface;
  */
 class Alerts
 {
+    public const MAX_RECIPIENTS = 200;
+
     public function __construct(
         protected NotificationSyncer $notifications,
         protected LoggerInterface $log,
@@ -100,7 +102,7 @@ class Alerts
         if (in_array(Group::MEMBER_ID, $groups, true)) {
             // Granted to Members: every registered account, and no join would
             // have found them, because nothing writes that membership down.
-            return $query->get()->all();
+            return $this->capped($query);
         }
 
         // Guests cannot receive a notification — there is no account to put it
@@ -122,11 +124,28 @@ class Alerts
          * garrison.group_user doesn't exist" on a customer's — which is the
          * half of the world nobody develops against.
          */
-        return $query
-            ->whereHas('groups', function ($q) use ($groups) {
-                $q->whereIn($q->getModel()->getTable().'.id', $groups);
-            })
-            ->get()
-            ->all();
+        return $this->capped($query->whereHas('groups', function ($q) use ($groups) {
+            $q->whereIn($q->getModel()->getTable().'.id', $groups);
+        }));
+    }
+
+    /**
+     * 🚨 Bounded. `garrison.manage` granted to Members makes every account a
+     * recipient, which on a big forum is a load no incident is worth (and
+     * almost certainly not what was meant): the first MAX_RECIPIENTS by id
+     * are told, and the log says so.
+     *
+     * @param \Illuminate\Database\Eloquent\Builder<User> $query
+     * @return array<int, User>
+     */
+    protected function capped($query): array
+    {
+        $users = $query->orderBy('id')->limit(self::MAX_RECIPIENTS + 1)->get();
+
+        if ($users->count() > self::MAX_RECIPIENTS) {
+            $this->log->warning('Garrison: more than {max} users hold garrison.manage; only the first {max} are notified.', ['max' => self::MAX_RECIPIENTS]);
+        }
+
+        return $users->take(self::MAX_RECIPIENTS)->all();
     }
 }

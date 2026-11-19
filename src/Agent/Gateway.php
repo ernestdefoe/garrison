@@ -4,6 +4,7 @@ namespace ErnestDefoe\Garrison\Agent;
 
 use Carbon\Carbon;
 use ErnestDefoe\Garrison\Model\Command;
+use ErnestDefoe\Garrison\Model\ConsoleLine;
 use ErnestDefoe\Garrison\Model\GarrisonAgent;
 use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Players\Tracker;
@@ -135,15 +136,33 @@ class Gateway
             return $commands->all();
         });
 
+        return $this->exclusively($agent, 'claim', $claim) ?? [];
+    }
+
+    /**
+     * Run $work under a per-agent cache lock, or skip it (null) when another
+     * request for the same agent holds it. `get()`, never `block()`, so a
+     * request never waits on another.
+     *
+     * Every cache store Flarum ships (file, redis, database, array) provides
+     * locks; on a custom one that does not, $work runs unlocked, and the claim
+     * still has its row lock.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T|null
+     */
+    protected function exclusively(GarrisonAgent $agent, string $what, callable $work): mixed
+    {
         $store = $this->cache->getStore();
 
         if (! $store instanceof LockProvider) {
-            // Every cache store Flarum ships (file, redis, database, array)
-            // provides locks; a custom one that does not keeps the row lock.
-            return $claim();
+            return $work();
         }
 
-        return $store->lock('garrison.agent.'.$agent->id.'.claim', 10)->get($claim) ?: [];
+        $result = $store->lock('garrison.agent.'.$agent->id.'.'.$what, 10)->get($work);
+
+        return $result === false ? null : $result;
     }
 
     /**
@@ -185,7 +204,7 @@ class Gateway
      */
     public function recordStatus(GarrisonAgent $agent, array $report): void
     {
-        $ref = (string) ($report['server'] ?? '');
+        $ref = (string) self::clip($report['server'] ?? '', 128);
 
         if ($ref === '') {
             return;
@@ -208,20 +227,20 @@ class Gateway
             $server = new Server();
             $server->agent_id = $agent->id;
             $server->ref = $ref;
-            $server->name = (string) ($report['name'] ?? $ref);
+            $server->name = (string) (self::clip($report['name'] ?? null, 255) ?? $ref);
             $server->created_at = Carbon::now();
         }
 
-        $server->driver = (string) ($report['driver'] ?? $server->driver ?? 'unknown');
+        $server->driver = self::clip($report['driver'] ?? null, 32) ?? $server->driver ?? 'unknown';
 
         // The agent knows what game it is running because its own config says
         // so. The forum never guesses from an image name — a guess that is
         // wrong once is worse than an honest "unknown".
         if (! empty($report['game'])) {
-            $server->game = (string) $report['game'];
+            $server->game = self::clip($report['game'], 64);
         }
-        $server->state = (string) ($report['state'] ?? 'unknown');
-        $server->state_detail = $report['detail'] ?? null;
+        $server->state = self::clip($report['state'] ?? null, 32) ?? 'unknown';
+        $server->state_detail = self::clip($report['detail'] ?? null, 255);
         $server->pid = isset($report['pid']) ? (int) $report['pid'] : null;
 
         /**
@@ -242,7 +261,7 @@ class Gateway
             // Kept because it is the difference between a number the forum can
             // present as exact and one it should label approximate: cgroup2
             // and docker are the kernel's own accounting, ps is an estimate.
-            $server->stats_source = $stats['source'] ?? null;
+            $server->stats_source = self::clip($stats['source'] ?? null, 16);
         }
 
         /**
@@ -254,8 +273,8 @@ class Gateway
          */
         if (isset($report['health']) && is_array($report['health'])) {
             $health = $report['health'];
-            $server->health_state = (string) ($health['state'] ?? 'unknown');
-            $server->health_summary = $health['summary'] ?? null;
+            $server->health_state = self::clip($health['state'] ?? null, 16) ?? 'unknown';
+            $server->health_summary = self::clip($health['summary'] ?? null, 255);
 
             /*
              * Protocol 2: the summary as an ID and params, so it can be
@@ -312,7 +331,7 @@ class Gateway
 
         if (is_array($offsite) && ! empty($offsite['configured'])) {
             $server->offsite_configured = true;
-            $server->offsite_bucket = isset($offsite['bucket']) ? (string) $offsite['bucket'] : null;
+            $server->offsite_bucket = self::clip($offsite['bucket'] ?? null, 255);
             $server->offsite_last_ok = ! empty($offsite['lastOk']);
             $server->offsite_last_error = empty($offsite['lastError']) ? null : (string) $offsite['lastError'];
 
@@ -358,8 +377,12 @@ class Gateway
          * the forum has not yet recorded — the two would disagree for the
          * length of one request, which is exactly long enough for a page load
          * to catch it.
+         *
+         * 🚨 And under the agent's lock. Two overlapping polls for one agent would
+         * otherwise both see a player as new and open two sessions for them.
+         * The poll that loses simply skips this; the next report reconciles.
          */
-        $this->tracker->sync($server, $online);
+        $this->exclusively($agent, 'players', fn () => $this->tracker->sync($server, $online));
     }
 
     /**
@@ -487,7 +510,7 @@ class Gateway
 
             $rows[] = [
                 'agent_id' => $agent->id,
-                'server_ref' => (string) $line['server'],
+                'server_ref' => (string) self::clip($line['server'], 128),
                 'at' => $at,
                 // 🚨 Truncated, not rejected. A single enormous line — a stack
                 // trace, a base64 blob a mod decided to log — must not fail the
@@ -503,7 +526,7 @@ class Gateway
 
         // One insert for the batch: a row-at-a-time loop turns a chatty server
         // into hundreds of queries per poll.
-        $this->db->table('garrison_console')->insert($rows);
+        ConsoleLine::query()->insert($rows);
     }
 
     /**
@@ -516,7 +539,7 @@ class Gateway
      */
     public function pruneConsole(int $keepHours = 48): int
     {
-        return $this->db->table('garrison_console')
+        return ConsoleLine::query()
             ->where('at', '<', Carbon::now()->subHours($keepHours))
             ->delete();
     }
@@ -529,9 +552,9 @@ class Gateway
         $agent->last_seen_at = Carbon::now();
 
         if ($info !== []) {
-            $agent->version = $info['version'] ?? $agent->version;
-            $agent->os = $info['os'] ?? $agent->os;
-            $agent->arch = $info['arch'] ?? $agent->arch;
+            $agent->version = self::clip($info['version'] ?? null, 64) ?? $agent->version;
+            $agent->os = self::clip($info['os'] ?? null, 32) ?? $agent->os;
+            $agent->arch = self::clip($info['arch'] ?? null, 32) ?? $agent->arch;
 
             if (isset($info['drivers']) && is_array($info['drivers'])) {
                 $agent->drivers = json_encode(array_values($info['drivers']));
@@ -540,5 +563,24 @@ class Gateway
 
         $agent->updated_at = Carbon::now();
         $agent->save();
+    }
+
+    /**
+     * 🚨 An agent's string, cut to the width of the column it goes into.
+     *
+     * The agent is a remote process and may send anything. MySQL in strict
+     * mode and PostgreSQL REJECT an over-long value rather than truncating it,
+     * so one long state detail would fail that agent's every poll with a 500,
+     * and it would never receive a command again. Non-strings become null.
+     */
+    private static function clip(mixed $value, int $max): ?string
+    {
+        if (! is_string($value) && ! is_int($value) && ! is_float($value)) {
+            return null;
+        }
+
+        $value = trim((string) $value);
+
+        return $value === '' ? null : mb_substr($value, 0, $max);
     }
 }

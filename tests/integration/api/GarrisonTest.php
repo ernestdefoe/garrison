@@ -118,11 +118,12 @@ class GarrisonTest extends TestCase
     {
         $queue = fn (?int $actor, int $server, string $verb) => $this->call('POST', "/api/garrison/servers/$server/command", $actor, ['verb' => $verb]);
 
-        $this->assertSame(422, $queue(2, 1, 'server.restart')[0], 'A member');
-        $this->assertSame(422, $queue(5, 1, 'server.restart')[0], 'Viewing is not control');
-        $this->assertSame(422, $queue(3, 1, 'backup.delete')[0], 'Destructive needs manage');
-        $this->assertSame(422, $queue(3, 1, 'console.send')[0], 'The console needs its own permission');
+        $this->assertSame(403, $queue(2, 1, 'server.restart')[0], 'A member');
+        $this->assertSame(403, $queue(5, 1, 'server.restart')[0], 'Viewing is not control');
+        $this->assertSame(422, $queue(3, 1, 'backup.delete')[0], 'A pro verb, on the free edition');
+        $this->assertSame(403, $queue(3, 1, 'console.send')[0], 'The console needs its own permission');
         $this->assertSame(422, $queue(3, 1, 'rm -rf')[0], 'Not a verb');
+        $this->assertSame(404, $queue(2, 2, 'server.status')[0], 'A private server answers like a missing one');
         $this->assertSame(0, $this->database()->table('garrison_commands')->count());
 
         [$status, $body] = $queue(3, 1, 'server.restart');
@@ -136,7 +137,7 @@ class GarrisonTest extends TestCase
     {
         \ErnestDefoe\Garrison\Edition::enablePro();
 
-        $this->assertSame(422, $this->call('POST', '/api/garrison/servers/1/command', 3, ['verb' => 'backup.delete'])[0], 'Control is not enough');
+        $this->assertSame(403, $this->call('POST', '/api/garrison/servers/1/command', 3, ['verb' => 'backup.delete'])[0], 'Control is not enough');
         $this->assertSame(202, $this->call('POST', '/api/garrison/servers/1/command', 1, ['verb' => 'backup.delete'])[0]);
     }
 
@@ -172,9 +173,14 @@ class GarrisonTest extends TestCase
     #[Test]
     public function the_admin_panel_is_for_managers()
     {
-        $this->assertSame(403, $this->call('GET', '/api/garrison/admin/state', 3)[0]);
-        $this->assertSame(403, $this->call('DELETE', '/api/garrison/admin/agents/1', 3)[0]);
-        $this->assertSame(200, $this->call('GET', '/api/garrison/admin/state', 1)[0]);
+        foreach (['garrison-agents', 'garrison-servers', 'garrison-incidents', 'garrison-schedules', 'garrison-identities'] as $type) {
+            $this->assertSame(403, $this->call('GET', "/api/$type", 3)[0], $type);
+            $this->assertSame(200, $this->call('GET', "/api/$type", 1)[0], $type);
+        }
+
+        $this->assertSame(403, $this->call('DELETE', '/api/garrison-agents/1', 3)[0]);
+        $this->assertSame(403, $this->call('PATCH', '/api/garrison-servers/1', 3, ['data' => ['type' => 'garrison-servers', 'id' => '1', 'attributes' => ['name' => 'Mine']]])[0]);
+        $this->assertSame(403, $this->call('POST', '/api/garrison/admin/servers/1/fetch-icon', 3)[0]);
     }
 
     #[Test]

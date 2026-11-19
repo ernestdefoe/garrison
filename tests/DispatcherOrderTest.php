@@ -6,60 +6,32 @@ use ErnestDefoe\Garrison\Agent\Dispatcher;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The permission method's ORDER, which is not something reading it proves.
+ * Which abilities each verb needs, and that the agent and forum agree on the
+ * verb set.
  *
- * 🚨 The provisioning check first sat above the `garrison.manage` early return
- * and refused everybody, administrators included — because every branch in that
- * method runs on the path where manage is ABSENT. The code looked right in
- * isolation; only its position was wrong.
- *
- * An ordering mistake in a permission check reads as a broken feature rather
- * than as a security bug, which is exactly how it survives review: somebody
- * clicks the button, it says no, and they go and look at the button.
+ * 🚨 The old shape of this check was an ordered chain with a `garrison.manage`
+ * early return, and twice its ORDER was the bug (provisioning refused
+ * administrators; player.verify was unreachable for members). It is a table
+ * now (Dispatcher::abilitiesFor + ServerPolicy, where manage implies every
+ * ability), so there is no order to get wrong; these pin the table.
  */
 class DispatcherOrderTest extends TestCase
 {
-    private function source(): string
+    public function testDestroyingAndProvisioningNeedManage(): void
     {
-        return (string) file_get_contents(__DIR__.'/../src/Agent/Dispatcher.php');
+        foreach ([...Dispatcher::DESTRUCTIVE, 'provision.install', 'provision.templates'] as $verb) {
+            $this->assertSame(['manage'], Dispatcher::abilitiesFor($verb), $verb);
+        }
     }
 
-    private function positionOf(string $needle): int
+    public function testConsoleAndConfigNeedTheirOwnAbilityOnTopOfTheBaseOne(): void
     {
-        $at = strpos($this->source(), $needle);
-
-        $this->assertNotFalse($at, "could not find {$needle} in Dispatcher");
-
-        return $at;
-    }
-
-    public function testProvisioningIsCheckedAfterTheManageShortcut(): void
-    {
-        $manage = $this->positionOf("if (\$actor->hasPermission('garrison.manage')) {");
-        $provision = $this->positionOf("str_starts_with(\$verb, 'provision.')");
-
-        $this->assertGreaterThan(
-            $manage,
-            $provision,
-            'the provisioning check sits above the manage shortcut, so it refuses administrators too'
-        );
-    }
-
-    /**
-     * 🚨 The opposite ordering, for the one verb that genuinely must come
-     * first. player.verify is the only thing an ordinary member may queue, and
-     * every rule below the manage shortcut would refuse it.
-     */
-    public function testPlayerVerifyIsCheckedBeforeTheManageShortcut(): void
-    {
-        $manage = $this->positionOf("if (\$actor->hasPermission('garrison.manage')) {");
-        $verify = $this->positionOf("if (\$verb === 'player.verify') {");
-
-        $this->assertLessThan(
-            $manage,
-            $verify,
-            'player.verify is checked after the manage shortcut, so ordinary members can never link an account'
-        );
+        $this->assertSame(['viewDetail', 'console'], Dispatcher::abilitiesFor('console.tail'));
+        $this->assertSame(['control', 'console'], Dispatcher::abilitiesFor('console.send'));
+        $this->assertSame(['viewDetail', 'config'], Dispatcher::abilitiesFor('config.get'));
+        $this->assertSame(['control', 'config'], Dispatcher::abilitiesFor('config.set'));
+        $this->assertSame(['control'], Dispatcher::abilitiesFor('server.restart'));
+        $this->assertSame(['viewDetail'], Dispatcher::abilitiesFor('backup.list'));
     }
 
     /**

@@ -13,10 +13,9 @@ use Psr\Http\Server\RequestHandlerInterface;
 /**
  * Queue one command against one server.
  *
- * 🚨 The ONLY way anything is queued. Dispatcher::queue does the permission
- * check, so every route to a game host passes through one gate — the commonest
- * version of this bug is a second call site added later that forgets, and it
- * is invisible because the feature works.
+ * 🚨 The only HTTP endpoint that queues a command, and like every other caller
+ * (the health ladder, garrison-pro's schedules and identity links) it goes
+ * through Dispatcher, which holds the one permission check.
  */
 class QueueCommandController implements RequestHandlerInterface
 {
@@ -33,12 +32,13 @@ class QueueCommandController implements RequestHandlerInterface
         $id = (int) ($request->getQueryParams()['id'] ?? 0);
         $body = (array) ($request->getParsedBody() ?? []);
 
-        /** @var Server|null $server */
-        $server = Server::query()->find($id);
-
-        if ($server === null) {
-            return new JsonResponse(['errors' => [['code' => 'not_found']]], 404);
-        }
+        /*
+         * A missing server and one the actor cannot see both answer 404 (the
+         * Dispatcher checks visibility first), so this endpoint cannot be used
+         * to discover private servers.
+         */
+        /** @var Server $server */
+        $server = Server::query()->findOrFail($id);
 
         $command = $this->dispatcher->queue(
             $actor,

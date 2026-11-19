@@ -133,13 +133,13 @@ class QueuedWorkTest extends TestCase
     }
 
     #[Test]
-    public function the_admin_state_does_not_grow_a_query_per_agent()
+    public function the_host_list_does_not_grow_a_query_per_agent()
     {
         $db = $this->database();
         $count = function () use ($db) {
             $db->flushQueryLog();
             $db->enableQueryLog();
-            [$status, $body] = $this->call('GET', '/api/garrison/admin/state', 1);
+            [$status, $body] = $this->call('GET', '/api/garrison-agents', 1);
             $db->disableQueryLog();
             $this->assertSame(200, $status);
 
@@ -161,7 +161,7 @@ class QueuedWorkTest extends TestCase
         [$four, $body] = $count();
 
         $this->assertSame($one, $four, 'Four agents cost the same queries as one');
-        $this->assertSame([1, 1, 1, 2], array_column($body['agents'], 'servers'));
+        $this->assertSame([1, 1, 1, 2], array_map(fn ($a) => $a['attributes']['serverCount'], $body['data']));
     }
 
     #[Test]

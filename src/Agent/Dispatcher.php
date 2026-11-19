@@ -8,6 +8,8 @@ use ErnestDefoe\Garrison\Entitled;
 use ErnestDefoe\Garrison\Model\Command;
 use ErnestDefoe\Garrison\Model\Server;
 use Flarum\Foundation\ValidationException;
+use Flarum\User\Exception\PermissionDeniedException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\User\User;
 
@@ -29,12 +31,9 @@ use Flarum\User\User;
 class Dispatcher
 {
     /**
-     * Verbs the FORUM may queue. Deliberately a subset of what the agent
-     * implements: agent.ping and agent.info are the agent's own housekeeping
-     * and are not things a person clicks.
-     */
-    /**
-     * Every verb the agent understands — the CATALOGUE, not the permission.
+     * Every verb the forum may queue (agent.ping and agent.info are the agent's
+     * own housekeeping, not things a person clicks): the CATALOGUE, not the
+     * permission.
      *
      * 🚨 Which of these a given install may actually queue is `Edition::verbs()`,
      * because half of them belong to garrison-pro. This list stays complete so
@@ -114,61 +113,69 @@ class Dispatcher
     }
 
     /**
-     * Queue one command, or throw.
+     * Queue one command on behalf of a person, or throw.
      */
     public function queue(User $actor, Server $server, string $verb, array $params = [], string $source = 'user'): Command
     {
-        if (! in_array($verb, self::QUEUEABLE, true)) {
-            // 🚨 Not an assertion or a 500. A verb the forum does not queue is
-            // a refusal with a reason, because the same path is reachable from
-            // the API by anybody with an account.
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.unknown_verb'),
-            ]);
-        }
-
         /*
-         * 🚨 A real verb this edition does not have, answered as ITS OWN thing.
-         *
-         * Not "unknown verb", which would send somebody hunting for a typo in
-         * a word that is spelled correctly, and not "not permitted", which
-         * reads as a permission an administrator could go and grant. This is
-         * the only refusal in the product that no setting on this forum can
-         * lift, so it says so.
+         * 🚨 Visibility FIRST. A server the actor cannot see answers 404, the
+         * same as one that does not exist, before any other answer (even "this
+         * needs Pro") can confirm that it is there.
          */
-        if (! in_array($verb, Edition::verbs(), true)) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.needs_pro'),
-            ]);
+        if (! $actor->can('view', $server)) {
+            throw new ModelNotFoundException();
         }
 
-        /*
-         * 🚨 And the SERVER has to be one this edition covers.
-         *
-         * Checked here beside the verb, above every permission branch, because
-         * an administrator on the free tier still holds `garrison.manage` —
-         * a cap enforced below that shortcut would never run for the one person
-         * most likely to own a second server. That is the same ordering
-         * mistake `DispatcherOrderTest` already exists to catch, and it reads
-         * as a broken feature rather than as an unenforced limit.
-         */
-        if (! $this->entitled->allowsServer((int) $server->id)) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.needs_pro'),
-            ]);
-        }
-
+        $this->assertQueueable($server, $verb);
         $this->assertPermitted($actor, $server, $verb, $source);
 
-        $params = $this->constrain($verb, $params);
+        return $this->store($server, $verb, $this->constrain($verb, $params), $source, $actor->id);
+    }
 
+    /**
+     * Queue one command on Garrison's own behalf (the health ladder, a
+     * schedule): no person asked, so no person is recorded and no person's
+     * permissions apply. The audit log shows `actor_id` null and the source.
+     */
+    public function queueAsSystem(Server $server, string $verb, array $params, string $source): Command
+    {
+        $this->assertQueueable($server, $verb);
+
+        return $this->store($server, $verb, $this->constrain($verb, $params), $source, null);
+    }
+
+    /**
+     * 🚨 A verb this forum does not queue, a verb this edition does not have,
+     * and a server this edition does not cover are three different answers:
+     * a typo, an upgrade, and the free tier's server cap. The cap is checked
+     * here, before any permission, because an administrator on the free tier
+     * holds every permission and would otherwise skip it.
+     */
+    protected function assertQueueable(Server $server, string $verb): void
+    {
+        $reason = match (true) {
+            ! in_array($verb, self::QUEUEABLE, true) => 'unknown_verb',
+            ! in_array($verb, Edition::verbs(), true) => 'needs_pro',
+            ! $this->entitled->allowsServer((int) $server->id) => 'needs_pro',
+            default => null,
+        };
+
+        if ($reason !== null) {
+            throw new ValidationException([
+                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.'.$reason),
+            ]);
+        }
+    }
+
+    protected function store(Server $server, string $verb, array $params, string $source, ?int $actorId): Command
+    {
         $command = new Command();
         $command->agent_id = $server->agent_id;
         $command->server_ref = $server->ref;
         $command->verb = $verb;
         $command->params = $params === [] ? null : json_encode($params);
         $command->status = 'queued';
-        $command->actor_id = $actor->id;
+        $command->actor_id = $actorId;
         $command->source = $source;
         $command->created_at = Carbon::now();
         $command->save();
@@ -177,142 +184,61 @@ class Dispatcher
     }
 
     /**
+     * The abilities (ServerPolicy) a verb needs, all of them.
+     *
+     * - Destroying data and provisioning need `manage`: there is deliberately
+     *   no lesser permission for restoring a world or installing a server.
+     * - Reading the console is console access, not viewing: console.tail
+     *   returns the same chat, IPs and admin commands as the console page.
+     * - Sending a console line needs both control and console; a moderator
+     *   trusted to restart is not automatically trusted to op somebody.
+     * - Configuration has its own gate, for reading as well as writing.
+     *
+     * @return array<int, string>
+     */
+    public static function abilitiesFor(string $verb): array
+    {
+        if (in_array($verb, self::DESTRUCTIVE, true) || str_starts_with($verb, 'provision.')) {
+            return ['manage'];
+        }
+
+        $base = in_array($verb, self::MUTATING, true) ? 'control' : 'viewDetail';
+
+        return match (true) {
+            str_starts_with($verb, 'console.') => [$base, 'console'],
+            str_starts_with($verb, 'config.') => [$base, 'config'],
+            default => [$base],
+        };
+    }
+
+    /**
      * 🚨 Written as one method, called from one place, so there is no surface
-     * that can queue a command without passing through it. The commonest bug
-     * of this kind is a second call site added later that forgets the check —
-     * and it is invisible, because the feature works.
+     * that can queue a command without passing through it. A server the actor
+     * can see but may not act on answers 403.
      */
     protected function assertPermitted(User $actor, Server $server, string $verb, string $source = 'user'): void
     {
         /*
-         * 🚨 player.verify is the ONE verb ordinary members may queue, and it
-         * is checked first because every rule below would refuse it.
-         *
-         * It is safe for them for a reason that lives on the other side: the
-         * agent renders the whisper from the OPERATOR's template and refuses
-         * any player it cannot currently see in the game, so the forum can
-         * neither compose console text nor aim it at somebody who is not
-         * there. Without that, this would be handing every account the ban and
-         * op commands — see players.VerifyLine.
-         *
-         * The gate that remains is visibility: you may prove who you are on a
-         * server you can see. On one you cannot, the answer is the same 404
-         * the rest of the product gives, because otherwise this verb becomes a
-         * way to discover that a private server exists.
+         * 🚨 player.verify is the ONE verb ordinary members may queue, and only
+         * through garrison-pro's identity Linker, which generates the code
+         * itself. The generic endpoint passes whatever params the browser
+         * sent, so through it a member could aim a server-attributed message
+         * of their own wording at any online player. It is safe through the
+         * Linker because the agent renders the whisper from the OPERATOR's
+         * template and refuses a player it cannot see in the game.
          */
         if ($verb === 'player.verify') {
-            /*
-             * 🚨 And ONLY through the Linker. The generic queue endpoint passes
-             * whatever params the browser sent, so a member could aim a
-             * "code" of their own wording at any online player — a message
-             * the game attributes to the server, delivered to somebody who
-             * never asked for it, and without the Linker's cooldown. The
-             * Linker generates the code itself; nothing else may ask.
-             */
             if ($source !== self::SOURCE_IDENTITY) {
-                throw new ValidationException([
-                    'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-                ]);
+                throw new PermissionDeniedException();
             }
 
             $actor->assertRegistered();
 
-            if (! $server->is_public && ! $actor->hasPermission('garrison.view')) {
-                throw new ValidationException([
-                    'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-                ]);
-            }
-
             return;
         }
 
-        if ($actor->hasPermission('garrison.manage')) {
-            return;
-        }
-
-        /*
-         * 🚨 Reaching here means the actor does NOT have `garrison.manage`,
-         * and provisioning needs exactly that and nothing less.
-         *
-         * Installing a server writes to the host's disk, downloads gigabytes
-         * over its connection, and adds a server the operator did not
-         * personally create. Every one of those is something a person trusted
-         * to restart a server is not automatically trusted to do — and unlike
-         * a restart, none of them is undone by pressing the other button.
-         *
-         * 🚨 Placed AFTER the manage check on purpose. The first version of
-         * this sat above it and refused everybody including administrators,
-         * because every branch in this method runs on the path where manage is
-         * absent. An ordering mistake in a permission check reads as a broken
-         * feature rather than as a security bug, which is how it survives.
-         */
-        if (str_starts_with($verb, 'provision.')) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-            ]);
-        }
-
-        // 🚨 Destructive verbs have no permission below manage. There is
-        // deliberately no `garrison.restore` to grant: an operator who wants
-        // somebody restoring worlds is giving them the panel.
-        if (in_array($verb, self::DESTRUCTIVE, true)) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-            ]);
-        }
-
-        $needed = in_array($verb, self::MUTATING, true)
-            ? 'garrison.control'
-            : 'garrison.view';
-
-        if (! $actor->hasPermission($needed)) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-            ]);
-        }
-
-        /*
-         * 🚨 Reading the console is console access, not viewing.
-         *
-         * The console page asks for `garrison.console`, because a game console
-         * carries chat, IPs and admin commands. console.tail returns the same
-         * lines through the generic queue, so it needs the same permission or
-         * `garrison.view` alone reads everything ConsoleController refuses.
-         */
-        if ($verb === 'console.tail' && ! $actor->hasPermission('garrison.console')) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-            ]);
-        }
-
-        // console.send deserves its own gate rather than riding along with
-        // restart. Sending a line to a game console is arbitrary in-game
-        // authority — ban, op, give items — and an operator may reasonably
-        // want somebody who can restart a server but not do that.
-        if ($verb === 'console.send' && ! $actor->hasPermission('garrison.console')) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-            ]);
-        }
-
-        /*
-         * 🚨 And configuration gets its own gate, for the same reason again.
-         *
-         * Changing the message of the day and restarting a server are
-         * unrelated kinds of trust. The agent already constrains WHICH files
-         * and which keys are reachable, so this is not the only protection —
-         * but a community that wants a moderator updating the MOTD should not
-         * have to hand them the ability to restart during a raid, and the
-         * reverse is just as true.
-         *
-         * Reading is gated too, not only writing: a config file an operator
-         * declared read-only is still their server's internals, and
-         * `garrison.view` means "see the servers", not "see inside them".
-         */
-        if (str_starts_with($verb, 'config.') && ! $actor->hasPermission('garrison.config')) {
-            throw new ValidationException([
-                'verb' => $this->translator->trans('ernestdefoe-garrison.api.errors.not_permitted'),
-            ]);
+        foreach (self::abilitiesFor($verb) as $ability) {
+            $actor->assertCan($ability, $server);
         }
     }
 

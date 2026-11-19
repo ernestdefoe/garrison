@@ -88,8 +88,15 @@ return [
     },
 
     'down' => function (Builder $schema) {
-        if ($schema->hasTable('garrison_incidents')) {
-            $schema->drop('garrison_incidents');
+        $schema->dropIfExists('garrison_incidents');
+
+        $columns = array_values(array_filter(
+            ['health_state', 'health_summary', 'health_checks', 'unready_since', 'unready_polls', 'last_remediation_at', 'needs_attention', 'auto_remediate'],
+            fn (string $column) => $schema->hasColumn('garrison_servers', $column)
+        ));
+
+        if ($columns !== []) {
+            $schema->table('garrison_servers', fn (Blueprint $table) => $table->dropColumn($columns));
         }
     },
 ];

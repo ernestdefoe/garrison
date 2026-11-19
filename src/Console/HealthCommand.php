@@ -10,10 +10,10 @@ use ErnestDefoe\Garrison\Health\Ladder;
 use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Players\Tracker;
 use Flarum\Console\AbstractCommand;
-use Flarum\User\User;
+use Psr\Log\LoggerInterface;
 
 /**
- * Runs the remediation ladder over every server.
+ * Runs the remediation ladder over every server this edition covers.
  *
  * 🚨 Signature is `fire(): int` — Flarum's AbstractCommand declares it
  * abstract with that return type, and `: void` is a fatal at class load that
@@ -28,7 +28,8 @@ class HealthCommand extends AbstractCommand
         protected Artwork $artwork,
         protected Gateway $gateway,
         protected Heartbeat $heartbeat,
-        protected Tracker $tracker
+        protected Tracker $tracker,
+        protected LoggerInterface $log
     ) {
         parent::__construct();
     }
@@ -42,130 +43,88 @@ class HealthCommand extends AbstractCommand
 
     protected function fire(): int
     {
-        /**
-         * 🚨 The ladder's commands are attributed to the actor that owns the
-         * forum, and marked source=health in the audit log. An automatic
-         * restart must be as traceable as a human one — "who restarted my
-         * server at 3am" has to have an answer, and "nobody, the system did,
-         * here is why" is that answer.
-         */
-        $actor = User::query()->where('id', 1)->first();
+        $done = [
+            'acted' => $this->runLadder(),
+            'closed' => $this->closeSilentSessions(),
+            'queued artwork for' => $this->artwork->backfill(),
+            'pruned console lines' => $this->pruneHourly(),
+            'expired' => $this->dispatcher->expireStale(),
+        ];
 
-        if ($actor === null) {
-            $this->error('No actor available to attribute health actions to.');
+        // Proves the scheduler runs (this line only runs if it did) and pushes
+        // the job that proves a queue worker does. See Heartbeat.
+        $this->heartbeat->beat();
 
-            return static::FAILURE;
+        foreach (array_filter($done) as $what => $count) {
+            $this->info($what.': '.$count);
         }
 
+        if (array_filter($done) === []) {
+            $this->info('Nothing to do.');
+        }
+
+        return static::SUCCESS;
+    }
+
+    /**
+     * 🚨 The servers this edition covers, and each one on its own.
+     *
+     * A server outside the free tier's cap cannot be commanded, so the ladder
+     * restarting it would throw `needs_pro`. And one server's failure, of any
+     * kind, must not stop the rest of the tick: the artwork, the prune, the
+     * expiry and the heartbeat after it would never run again, and the admin
+     * page would then report the scheduler as stalled.
+     */
+    protected function runLadder(): int
+    {
         $acted = 0;
 
-        $closed = 0;
+        Server::query()->entitled()->each(function (Server $server) use (&$acted) {
+            try {
+                $what = $this->ladder->evaluate($server);
+            } catch (\Throwable $e) {
+                $this->log->error('Garrison: health check of {server} failed: {message}', [
+                    'server' => $server->ref,
+                    'message' => $e->getMessage(),
+                    'exception' => $e,
+                ]);
 
-        Server::query()->each(function (Server $server) use ($actor, &$acted, &$closed) {
-            $what = $this->ladder->evaluate($server, $actor);
+                return;
+            }
 
             if ($what !== null) {
                 $this->info($server->ref.': '.$what);
                 $acted++;
             }
+        });
 
-            /*
-             * 🚨 A silent agent ends everybody's session.
-             *
-             * The agent closes sessions itself when a server STOPS, because it
-             * can see that happen. What it cannot report is its own death — a
-             * host that loses power, a container that is killed, a network that
-             * goes away — and without this, every session open at that moment
-             * runs until somebody notices. Every hour of that outage becomes
-             * playtime for whoever happened to be on when it fell over, which
-             * is a leaderboard that rewards being online during a failure.
-             *
-             * Staleness is already the forum's word for "this is a memory, not
-             * a fact", and it is the right threshold here for the same reason.
-             */
+        return $acted;
+    }
+
+    /**
+     * 🚨 A silent agent ends everybody's session. The agent closes sessions
+     * itself when a server stops, but it cannot report its own death, and
+     * every hour of that outage would otherwise count as playtime.
+     */
+    protected function closeSilentSessions(): int
+    {
+        $closed = 0;
+
+        Server::query()->each(function (Server $server) use (&$closed) {
             if ($server->isStale()) {
                 $closed += $this->tracker->closeAll($server);
             }
         });
 
-        if ($closed > 0) {
-            $this->info('closed '.$closed.' play session(s) on servers that stopped reporting');
-        }
+        return $closed;
+    }
 
-        /**
-         * 🚨 Artwork rides on the same tick rather than having its own
-         * schedule. A server that reports a known game gets its logo without
-         * anybody finding a button — which is how every other game panel
-         * behaves, and what an operator expects. The downloads themselves are
-         * queued (a few per tick), and bounded by icon_attempts so a game whose
-         * artwork 404s is not fetched every minute for ever.
-         */
-        $queued = $this->artwork->backfill();
-
-        if ($queued > 0) {
-            $this->info('queued artwork for '.$queued.' server(s)');
-        }
-
-        /**
-         * 🚨 Pruned here rather than never. The console table grows forever
-         * otherwise — a busy server at a few hundred lines a minute is tens of
-         * millions of rows a year, which eventually makes the FORUM's own
-         * backups fail, for output nobody will ever read.
-         *
-         * Once an hour is plenty, and cheap to decide: the tick runs every
-         * minute, so this is the minute-zero one.
-         */
-        if ((int) date('i') === 0) {
-            $pruned = $this->gateway->pruneConsole();
-
-            if ($pruned > 0) {
-                $this->info('pruned '.$pruned.' old console line(s)');
-            }
-        }
-
-        /**
-         * 🚨 Garrison's own machinery proving itself, on the same tick.
-         *
-         * Two things this product completely depends on and does not own: the
-         * SCHEDULER that runs this very command, and the QUEUE WORKER that
-         * delivers every alert. Neither announces its absence — a forum with no
-         * cron entry runs none of this and looks entirely normal, and a forum
-         * with no worker writes no notifications while `sync()` returns
-         * happily.
-         *
-         * Stamping a time here proves the first (this line only runs if the
-         * scheduler did), and the job it pushes proves the second when a worker
-         * runs it. See Heartbeat — it exists because the queue was dead for
-         * three days on the forum this extension was built on, and the only
-         * reason it was found was somebody going looking.
-         */
-        /*
-         * 🚨 Commands an agent took and never answered.
-         *
-         * Dispatcher::expireStale has existed since the beginning, with a
-         * docblock explaining that such a command otherwise "says delivered for
-         * ever, which reads as in progress on a dashboard and makes an operator
-         * wait for something that will never end" — and nothing ever called it.
-         * A correct method nobody invokes is a dead feature, and this one was
-         * found the honest way: an agent restart while a command was in flight
-         * left a row on ernestdefoe.online stuck at `delivered` indefinitely.
-         *
-         * Here rather than on its own schedule, because this command already
-         * runs every minute and already exists to notice things that have
-         * quietly stopped.
-         */
-        $expired = $this->dispatcher->expireStale();
-
-        if ($expired > 0) {
-            $this->info('expired '.$expired.' command(s) an agent never answered');
-        }
-
-        $this->heartbeat->beat();
-
-        if ($acted === 0 && $queued === 0 && $closed === 0 && $expired === 0) {
-            $this->info('Nothing to do.');
-        }
-
-        return static::SUCCESS;
+    /**
+     * The console table grows for ever otherwise. Once an hour is plenty: the
+     * tick runs every minute, so this is the minute-zero one.
+     */
+    protected function pruneHourly(): int
+    {
+        return (int) date('i') === 0 ? $this->gateway->pruneConsole() : 0;
     }
 }

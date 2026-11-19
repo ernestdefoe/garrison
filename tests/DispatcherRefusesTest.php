@@ -6,7 +6,9 @@ use ErnestDefoe\Garrison\Agent\Dispatcher;
 use ErnestDefoe\Garrison\Edition;
 use ErnestDefoe\Garrison\Entitled;
 use ErnestDefoe\Garrison\Model\Server;
+use ErnestDefoe\Garrison\Access\ServerPolicy;
 use Flarum\Foundation\ValidationException;
+use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\User\User;
 use PHPUnit\Framework\TestCase;
@@ -50,12 +52,26 @@ class DispatcherRefusesTest extends TestCase
         return new ExposedDispatcher($translator, $entitled);
     }
 
-    /** @param array<int, string> $permissions */
+    /**
+     * A user whose abilities come from the real ServerPolicy, as the Gate
+     * would give them.
+     *
+     * @param array<int, string> $permissions
+     */
     private function actor(array $permissions): User
     {
         $user = $this->createStub(User::class);
         $user->method('hasPermission')->willReturnCallback(fn (string $p) => in_array($p, $permissions, true));
         $user->method('isGuest')->willReturn(false);
+        $can = fn (string $ability, $server = null) => $ability === 'view'
+            ? ($server->is_public || ServerPolicy::allows($user, 'viewDetail'))
+            : ServerPolicy::allows($user, $ability);
+        $user->method('can')->willReturnCallback($can);
+        $user->method('assertCan')->willReturnCallback(function (string $ability, $server = null) use ($can) {
+            if (! $can($ability, $server)) {
+                throw new PermissionDeniedException();
+            }
+        });
         $user->id = 7;
 
         return $user;
@@ -76,6 +92,10 @@ class DispatcherRefusesTest extends TestCase
     {
         try {
             $queue();
+        } catch (PermissionDeniedException) {
+            $this->assertSame('forbidden', $reason, 'refused as forbidden (403)');
+
+            return;
         } catch (ValidationException $e) {
             $this->assertSame($reason, $e->getAttributes()['verb'] ?? null);
 
@@ -89,13 +109,13 @@ class DispatcherRefusesTest extends TestCase
     {
         $this->assertRefused(
             fn () => $this->dispatcher()->queue($this->actor(['garrison.view']), $this->server(), 'console.tail', ['history' => 100000]),
-            'ernestdefoe-garrison.api.errors.not_permitted'
+            'forbidden'
         );
 
         // Controlling a server is not reading its console either.
         $this->assertRefused(
             fn () => $this->dispatcher()->queue($this->actor(['garrison.view', 'garrison.control']), $this->server(), 'console.tail'),
-            'ernestdefoe-garrison.api.errors.not_permitted'
+            'forbidden'
         );
     }
 
@@ -134,13 +154,13 @@ class DispatcherRefusesTest extends TestCase
     {
         $this->assertRefused(
             fn () => $this->dispatcher()->queue($this->actor([]), $this->server(), 'player.verify', ['player' => 'alice', 'code' => 'visit evil.example']),
-            'ernestdefoe-garrison.api.errors.not_permitted'
+            'forbidden'
         );
 
         // Nor an administrator: the Linker is the only author of a code.
         $this->assertRefused(
             fn () => $this->dispatcher()->queue($this->actor(['garrison.manage']), $this->server(), 'player.verify', ['player' => 'alice', 'code' => 'x']),
-            'ernestdefoe-garrison.api.errors.not_permitted'
+            'forbidden'
         );
     }
 

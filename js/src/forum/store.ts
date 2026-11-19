@@ -13,6 +13,13 @@ import app from 'flarum/forum/app';
  * caller, and components subscribe rather than fetch.
  */
 
+/**
+ * How often an open page re-reads the list. Every visitor on the discussion
+ * list polls while the sidebar widget shows, so this is per-visitor load: a
+ * command refreshes on its own two seconds after it is queued.
+ */
+const POLL_MS = 30000;
+
 let servers = [];
 let loaded = false;
 let error = null;
@@ -65,7 +72,7 @@ export function subscribe(fn) {
     timer = setInterval(() => {
       if (document.hidden) return; // a background tab is not watching
       refresh();
-    }, 15000);
+    }, POLL_MS);
   }
 
   return () => {

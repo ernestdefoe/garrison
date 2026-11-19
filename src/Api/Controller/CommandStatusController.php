@@ -2,6 +2,7 @@
 
 namespace ErnestDefoe\Garrison\Api\Controller;
 
+use ErnestDefoe\Garrison\Access\ServerPolicy;
 use ErnestDefoe\Garrison\Model\Command;
 use Flarum\Http\RequestUtil;
 use Laminas\Diactoros\Response\JsonResponse;
@@ -52,7 +53,7 @@ class CommandStatusController implements RequestHandlerInterface
          * Everybody else is reading somebody's actions, which is what the
          * audit log is for and is gated accordingly.
          */
-        if ($command->actor_id !== $actor->id && ! $actor->hasPermission('garrison.manage')) {
+        if ((int) $command->actor_id !== (int) $actor->id && ! ServerPolicy::allows($actor, 'manage')) {
             return new JsonResponse(['errors' => [['code' => 'not_found']]], 404);
         }
 

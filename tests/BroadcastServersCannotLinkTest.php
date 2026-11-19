@@ -45,9 +45,9 @@ class BroadcastServersCannotLinkTest extends TestCase
     /** The wiring: the flag the browser draws from is this method, not players_known. */
     public function testTheStatusPayloadUsesIt(): void
     {
-        $source = (string) file_get_contents(__DIR__.'/../src/Api/Controller/ListServersController.php');
+        $source = (string) file_get_contents(__DIR__.'/../src/Api/ServerListRow.php');
 
-        $this->assertStringContainsString("\$row['canLink'] = \$server->canVerifyPlayers();", $source);
+        $this->assertStringContainsString("'canLink' => \$server->canVerifyPlayers(),", $source);
     }
 
     /** And the agent's answer is stored, or the method above only ever sees null. */
