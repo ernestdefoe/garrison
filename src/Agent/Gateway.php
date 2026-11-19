@@ -152,20 +152,40 @@ class Gateway
     }
 
     /**
-     * Record the agent's answer to one command.
+     * Record the agent's answers to the commands it ran: one query for all of
+     * them, then one write per answer.
+     *
+     * @param array<int, mixed> $results
      */
-    public function recordResult(GarrisonAgent $agent, int $commandId, bool $ok, ?array $data, ?string $errorCode, ?string $errorMessage): void
+    public function recordResults(GarrisonAgent $agent, array $results): void
     {
-        /** @var Command|null $command */
-        $command = Command::query()
-            ->where('id', $commandId)
-            ->where('agent_id', $agent->id) // an agent may only answer its own
-            ->first();
+        $byId = [];
 
-        if ($command === null) {
+        foreach ($results as $result) {
+            if (is_array($result) && isset($result['id'])) {
+                $byId[(int) $result['id']] = $result;
+            }
+        }
+
+        if ($byId === []) {
             return;
         }
 
+        $commands = Command::query()
+            ->where('agent_id', $agent->id) // an agent may only answer its own
+            ->whereIn('id', array_keys($byId))
+            ->get();
+
+        foreach ($commands as $command) {
+            $this->recordResult($command, $byId[$command->id]);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     */
+    protected function recordResult(Command $command, array $result): void
+    {
         // A result for a command already completed is a duplicate delivery,
         // not new information. Dropping it keeps the audit log honest about
         // when something actually happened.
@@ -173,12 +193,54 @@ class Gateway
             return;
         }
 
-        $command->status = $ok ? 'done' : 'failed';
-        $command->result = $data === null ? null : json_encode($data);
-        $command->error_code = $errorCode;
-        $command->error_message = $errorMessage;
+        $command->status = ! empty($result['ok']) ? 'done' : 'failed';
+        $command->result = is_array($result['data'] ?? null) ? json_encode($result['data']) : null;
+        $command->error_code = AgentInput::clip($result['errorCode'] ?? null, 64);
+        $command->error_message = AgentInput::clip($result['errorMessage'] ?? null, 4000);
         $command->completed_at = Carbon::now();
         $command->save();
+    }
+
+    /**
+     * Fold every server report of one poll in: the servers it names are
+     * loaded in one query, not one per report.
+     *
+     * @param array<int, mixed> $reports
+     */
+    public function recordStatuses(GarrisonAgent $agent, array $reports): void
+    {
+        $byRef = [];
+
+        foreach ($reports as $report) {
+            $ref = is_array($report) ? AgentInput::clip($report['server'] ?? null, 128) : null;
+
+            if ($ref !== null) {
+                $byRef[$ref] = $report;
+            }
+        }
+
+        if ($byRef === []) {
+            return;
+        }
+
+        /*
+         * 🚨 Under the agent's lock. Two overlapping polls (a slow network, a
+         * redial) would otherwise both create a server reported for the first
+         * time, one failing on the unique (agent_id, ref) key, and both open a
+         * play session for the same new player. The poll that loses skips its
+         * report; the next one, seconds later, says the same thing.
+         */
+        $this->exclusively($agent, 'report', function () use ($agent, $byRef) {
+            $known = Server::query()
+                ->where('agent_id', $agent->id)
+                ->whereIn('ref', array_keys($byRef))
+                ->get()
+                ->keyBy('ref');
+
+            foreach ($byRef as $ref => $report) {
+                $this->recordStatus($agent, (string) $ref, $report, $known->get($ref));
+            }
+        });
     }
 
     /**
@@ -190,20 +252,12 @@ class Gateway
      * its way into a row that is not its own.
      *
      * 🚨 Sessions are reconciled AFTER the save, so a session never points at
-     * a server whose state the forum has not recorded, and under the agent's
-     * lock, so two overlapping polls cannot both open a session for one new
-     * player. The poll that loses skips it; the next report reconciles.
+     * a server whose state the forum has not recorded.
+     *
+     * @param array<string, mixed> $report
      */
-    public function recordStatus(GarrisonAgent $agent, array $report): void
+    protected function recordStatus(GarrisonAgent $agent, string $ref, array $report, ?Server $server): void
     {
-        $ref = (string) AgentInput::clip($report['server'] ?? '', 128);
-
-        if ($ref === '') {
-            return;
-        }
-
-        $server = Server::query()->where('agent_id', $agent->id)->where('ref', $ref)->first();
-
         if ($server === null) {
             $server = new Server();
             $server->agent_id = $agent->id;
@@ -215,7 +269,7 @@ class Gateway
         $online = StatusReport::apply($server, $report);
         $server->save();
 
-        $this->exclusively($agent, 'players', fn () => $this->tracker->sync($server, $online));
+        $this->tracker->sync($server, $online);
     }
 
     /**

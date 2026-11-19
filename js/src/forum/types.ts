@@ -49,13 +49,4 @@ export interface GarrisonServerRow {
   canLink?: boolean;
 }
 
-/** A command's outcome, as /api/garrison/commands/{id} sends it. */
-export interface CommandOutcome {
-  id?: number;
-  verb?: string;
-  status: 'queued' | 'delivered' | 'done' | 'failed' | 'expired' | 'waiting' | 'unknown';
-  errorCode?: string | null;
-  errorMessage?: string | null;
-  result?: unknown;
-  completedAt?: string | null;
-}
+export type { CommandOutcome } from '../common/commands';

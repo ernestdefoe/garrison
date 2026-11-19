@@ -6,7 +6,6 @@ use ErnestDefoe\Garrison\Agent\Gateway;
 use ErnestDefoe\Garrison\Agent\TokenGuard;
 use ErnestDefoe\Garrison\Model\Command;
 use ErnestDefoe\Garrison\Model\GarrisonAgent;
-use ErnestDefoe\Garrison\Support\AgentInput;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -73,26 +72,10 @@ class AgentPollController implements RequestHandlerInterface
     {
         $this->gateway->touch($agent, (array) ($body['info'] ?? []));
 
-        foreach ((array) ($body['servers'] ?? []) as $report) {
-            if (is_array($report)) {
-                $this->gateway->recordStatus($agent, $report);
-            }
-        }
-
+        $this->gateway->recordStatuses($agent, (array) ($body['servers'] ?? []));
         $this->gateway->recordConsole($agent, (array) ($body['console'] ?? []));
         $this->gateway->recordEvents($agent, (array) ($body['events'] ?? []));
 
-        foreach ((array) ($body['results'] ?? []) as $result) {
-            if (is_array($result) && isset($result['id'])) {
-                $this->gateway->recordResult(
-                    $agent,
-                    (int) $result['id'],
-                    (bool) ($result['ok'] ?? false),
-                    is_array($result['data'] ?? null) ? $result['data'] : null,
-                    AgentInput::clip($result['errorCode'] ?? null, 64),
-                    AgentInput::clip($result['errorMessage'] ?? null, 4000)
-                );
-            }
-        }
+        $this->gateway->recordResults($agent, (array) ($body['results'] ?? []));
     }
 }

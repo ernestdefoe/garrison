@@ -5,7 +5,7 @@ namespace ErnestDefoe\Garrison\Tests;
 use ErnestDefoe\Garrison\Health\HealthText;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Translation\Loader\YamlFileLoader;
-use Symfony\Component\Translation\Translator;
+use Flarum\Locale\Translator;
 
 /**
  * Health findings, translated from the agent's IDs — and the fallback to its

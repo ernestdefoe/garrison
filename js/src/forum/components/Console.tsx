@@ -21,6 +21,10 @@ interface ConsoleLine {
   stderr: boolean;
 }
 
+interface ConsoleLineDocument {
+  data: Array<{ id: string; attributes: Omit<ConsoleLine, 'id'> }>;
+}
+
 /** Lines kept in the browser: a console open for an hour must not grow without bound. */
 const KEEP_LINES = 2000;
 const POLL_MS = 5000;
@@ -38,7 +42,6 @@ const tr = (key: string) => app.translator.trans('ernestdefoe-garrison.forum.' +
 export default class Console extends Component<ConsoleAttrs> {
   lines: ConsoleLine[] = [];
   loading = true;
-  canSend = false;
   sending = false;
   draft = '';
   since = 0;
@@ -70,18 +73,26 @@ export default class Console extends Component<ConsoleAttrs> {
     }
   }
 
+  /**
+   * The first read takes the most recent lines (newest first, then reversed:
+   * the bottom of a console is where the interesting part is); later reads
+   * take only what came after the last line already shown.
+   */
   poll(): Promise<void> {
-    const url =
-      app.forum.attribute<string>('apiUrl') + `/garrison/servers/${this.attrs.server.id}/console` + (this.since ? `?since=${this.since}` : '');
+    const params = this.since
+      ? `filter[server]=${this.attrs.server.id}&filter[since]=${this.since}&sort=id&page[limit]=500`
+      : `filter[server]=${this.attrs.server.id}&sort=-id&page[limit]=200`;
 
     return app
-      .request<{ lines?: ConsoleLine[]; canSend?: boolean }>({ method: 'GET', url })
+      .request<ConsoleLineDocument>({ method: 'GET', url: app.forum.attribute<string>('apiUrl') + '/garrison-console-lines?' + params })
       .then((res) => {
-        this.canSend = !!res.canSend;
+        const fresh = res.data.map((r) => ({ ...r.attributes, id: Number(r.id) }));
 
-        if (res.lines && res.lines.length) {
-          this.lines = this.lines.concat(res.lines).slice(-KEEP_LINES);
-          this.since = res.lines[res.lines.length - 1].id;
+        if (!this.since) fresh.reverse();
+
+        if (fresh.length) {
+          this.lines = this.lines.concat(fresh).slice(-KEEP_LINES);
+          this.since = fresh[fresh.length - 1].id;
         }
       })
       .catch(() => {
@@ -105,9 +116,14 @@ export default class Console extends Component<ConsoleAttrs> {
         >
           {this.output()}
         </div>
-        {this.canSend ? this.form() : null}
+        {this.canSend() ? this.form() : null}
       </div>
     );
+  }
+
+  /** Sending a console line needs control AND console (see Dispatcher::abilitiesFor). */
+  canSend(): boolean {
+    return this.attrs.server.canControl && this.attrs.server.canConsole;
   }
 
   output(): Mithril.Children {

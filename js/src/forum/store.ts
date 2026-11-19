@@ -1,5 +1,6 @@
 import app from 'flarum/forum/app';
 
+import { waitForCommand } from '../common/commands';
 import type { CommandOutcome, GarrisonServerRow } from './types';
 
 /**
@@ -132,42 +133,11 @@ export function command(serverId: number, verb: string, params: Record<string, u
     });
 }
 
-/**
- * Wait for a queued command to finish, and say how it went.
- *
- * 🚨 Polling, because queueing returns "accepted" and nothing more. The agent
- * has up to a poll window to pick a command up, so a UI that treated 202 as
- * success would tell somebody their world had been restored at the moment
- * nothing had yet happened. For a restore — the one action here that cannot be
- * undone — that is the difference between a panel that reports and one that
- * guesses.
- *
- * Gives up after `attempts`, and a timeout resolves rather than rejects: the
- * command may well still succeed, and "we stopped watching" is a different and
- * more honest thing to say than "it failed".
- */
-export function awaitCommand(id: number, { attempts = 45, everyMs = 2000 } = {}): Promise<CommandOutcome> {
-  let left = attempts;
+/** Wait for a queued command (see common/commands), then refresh the shared list. */
+export function awaitCommand(id: number, options?: { attempts?: number; everyMs?: number }): Promise<CommandOutcome> {
+  return waitForCommand(id, options).then((c) => {
+    if (c.status === 'done' || c.status === 'failed' || c.status === 'expired') refresh();
 
-  return new Promise<CommandOutcome>((resolve) => {
-    const tick = () => {
-      app
-        .request<{ data?: CommandOutcome }>({ method: 'GET', url: app.forum.attribute<string>('apiUrl') + `/garrison/commands/${id}` })
-        .then((res) => {
-          const c: CommandOutcome = res?.data ?? { status: 'unknown' };
-
-          if (c.status === 'done' || c.status === 'failed' || c.status === 'expired') {
-            refresh();
-            return resolve(c);
-          }
-
-          if (--left <= 0) return resolve({ status: 'waiting' });
-
-          setTimeout(tick, everyMs);
-        })
-        .catch(() => resolve({ status: 'unknown' }));
-    };
-
-    setTimeout(tick, everyMs);
+    return c;
   });
 }

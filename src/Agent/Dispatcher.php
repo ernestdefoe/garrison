@@ -106,6 +106,9 @@ class Dispatcher
      */
     public const TAIL_HISTORY_MAX = 500;
 
+    /** How long finished commands stay in the audit log. */
+    public const AUDIT_DAYS = 90;
+
     public function __construct(
         protected TranslatorInterface $translator,
         protected Entitled $entitled
@@ -287,5 +290,19 @@ class Dispatcher
                 'error_code' => 'timeout',
                 'completed_at' => Carbon::now(),
             ]);
+    }
+
+    /**
+     * Forget finished commands older than the audit window. The table is the
+     * command queue AND the audit log, so it grows with every click and every
+     * scheduled restart; a quarter of history answers "who restarted my
+     * server" without keeping every row for ever.
+     */
+    public function pruneFinished(int $keepDays = self::AUDIT_DAYS): int
+    {
+        return Command::query()
+            ->whereIn('status', ['done', 'failed', 'expired'])
+            ->where('created_at', '<', Carbon::now()->subDays($keepDays))
+            ->delete();
     }
 }

@@ -98,15 +98,31 @@ function rows<T>(document: { data: Resource[] }): T[] {
   return document.data.map((r) => ({ ...r.attributes, id: Number(r.id) }) as T);
 }
 
-function list<T>(type: string, limit: number): Promise<T[]> {
-  return app.request<{ data: Resource[] }>({ method: 'GET', url: api(`/${type}?page[limit]=${limit}`) }).then((doc) => rows<T>(doc));
+interface Page {
+  data: Resource[];
+  links?: { next?: string };
+}
+
+/**
+ * Every row of a resource, page by page, so a list longer than one page is
+ * never cut short; or only the first page, for "the latest N".
+ */
+function list<T>(type: string, limit: number, everyPage = true): Promise<T[]> {
+  const fetchFrom = (url: string, got: T[]): Promise<T[]> =>
+    app.request<Page>({ method: 'GET', url }).then((doc) => {
+      const all = got.concat(rows<T>(doc));
+
+      return everyPage && doc.links?.next ? fetchFrom(doc.links.next, all) : all;
+    });
+
+  return fetchFrom(api(`/${type}?page[limit]=${limit}`), []);
 }
 
 export function loadAdminData(): Promise<AdminData> {
   return Promise.all([
     list<AgentRow>('garrison-agents', 200),
     list<ServerRow>('garrison-servers', 500),
-    list<IncidentRow>('garrison-incidents', 25),
+    list<IncidentRow>('garrison-incidents', 25, false),
     list<ScheduleRow>('garrison-schedules', 500),
     list<IdentityRow>('garrison-identities', 500),
   ]).then(([agents, servers, incidents, schedules, identities]) => ({

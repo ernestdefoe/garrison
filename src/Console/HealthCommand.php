@@ -47,7 +47,7 @@ class HealthCommand extends AbstractCommand
             'acted' => $this->runLadder(),
             'closed' => $this->closeSilentSessions(),
             'queued artwork for' => $this->artwork->backfill(),
-            'pruned console lines' => $this->pruneHourly(),
+            'pruned old console lines and commands' => $this->pruneHourly(),
             'expired' => $this->dispatcher->expireStale(),
         ];
 
@@ -108,23 +108,19 @@ class HealthCommand extends AbstractCommand
      */
     protected function closeSilentSessions(): int
     {
-        $closed = 0;
-
-        Server::query()->each(function (Server $server) use (&$closed) {
-            if ($server->isStale()) {
-                $closed += $this->tracker->closeAll($server);
-            }
-        });
-
-        return $closed;
+        return $this->tracker->closeAllFor(Server::query()->stale()->pluck('id')->all());
     }
 
     /**
-     * The console table grows for ever otherwise. Once an hour is plenty: the
-     * tick runs every minute, so this is the minute-zero one.
+     * The console and the command log grow for ever otherwise. Once an hour is
+     * plenty: the tick runs every minute, so this is the minute-zero one.
      */
     protected function pruneHourly(): int
     {
-        return (int) date('i') === 0 ? $this->gateway->pruneConsole() : 0;
+        if ((int) date('i') !== 0) {
+            return 0;
+        }
+
+        return $this->gateway->pruneConsole() + $this->dispatcher->pruneFinished();
     }
 }

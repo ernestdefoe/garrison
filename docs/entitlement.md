@@ -218,11 +218,13 @@ somebody out of the server they care about.
 
 - **Default:** the oldest, by id. Stable, and it does not move when a host goes
   offline.
-- **The operator may choose**, in the admin panel, at any time. This matters most
-  on removal: somebody who uninstalls `garrison-pro` with three servers must pick
-  which one stays live rather than have Garrison pick for them.
-- Stored as `entitled_agent_id` / `entitled_server_id`, surviving install and
-  uninstall, so removing and reinstalling pro is idempotent.
+- **The operator may choose**, in the admin panel ("Free edition", shown while
+  `garrison-pro` is not enabled), at any time. This matters most on removal:
+  somebody who uninstalls `garrison-pro` with three servers must pick which one
+  stays live rather than have Garrison pick for them.
+- Stored as `ernestdefoe-garrison.entitled_server_id`, surviving install and
+  uninstall, so removing and reinstalling pro is idempotent. The host cap needs
+  no choice: a host is paired only while the edition allows it.
 
 ## 7. Removing pro is never destructive
 

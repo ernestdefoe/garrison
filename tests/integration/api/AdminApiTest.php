@@ -3,6 +3,7 @@
 namespace ErnestDefoe\Garrison\Tests\integration\api;
 
 use Carbon\Carbon;
+use ErnestDefoe\Garrison\Agent\Dispatcher;
 use ErnestDefoe\Garrison\Agent\TokenGuard;
 use ErnestDefoe\Garrison\Console\HealthCommand;
 use ErnestDefoe\Garrison\Edition;
@@ -10,6 +11,8 @@ use ErnestDefoe\Garrison\Health\Heartbeat;
 use Flarum\Testing\integration\RetrievesAuthorizedUsers;
 use Flarum\Testing\integration\TestCase;
 use Flarum\User\User;
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Filesystem\Factory;
 use PHPUnit\Framework\Attributes\Test;
 use Symfony\Component\Console\Tester\CommandTester;
 
@@ -191,5 +194,78 @@ class AdminApiTest extends TestCase
         $this->assertCount(1, $restarts, 'Server 1 restarted once');
         $this->assertNull($restarts[0]->actor_id, 'By Garrison, not by user 1');
         $this->assertSame('health', $restarts[0]->source);
+    }
+
+    #[Test]
+    public function pairing_while_another_pairing_holds_the_lock_says_try_again()
+    {
+        Edition::enablePro();
+        $lock = $this->app()->getContainer()->make(Repository::class)->getStore()->lock('garrison.pairing', 10);
+        $this->assertTrue($lock->get());
+
+        [$status, $body] = $this->pair('Racing box');
+        $this->assertSame(422, $status);
+        $this->assertStringContainsString('busy', json_encode($body));
+        $this->assertSame(1, $this->database()->table('garrison_agents')->count());
+
+        $lock->release();
+        $this->assertSame(201, $this->pair('Racing box')[0]);
+    }
+
+    #[Test]
+    public function a_deleted_account_takes_its_identities_and_leaves_its_commands_anonymous()
+    {
+        $db = $this->database();
+        $db->table('garrison_identities')->insert(['id' => 1, 'user_id' => 2, 'server_id' => 1, 'player' => 'alice', 'attempts' => 0]);
+        $db->table('garrison_commands')->where('id', 1)->update(['actor_id' => 2]);
+
+        $this->assertSame(204, $this->call('DELETE', '/api/users/2', 1)[0]);
+
+        $this->assertSame(0, $db->table('garrison_identities')->count());
+        $this->assertNull($db->table('garrison_commands')->where('id', 1)->value('actor_id'));
+    }
+
+    #[Test]
+    public function finished_commands_leave_the_audit_log_after_its_window()
+    {
+        $db = $this->database();
+        $old = Carbon::now()->subDays(Dispatcher::AUDIT_DAYS + 1);
+        $db->table('garrison_commands')->insert([
+            ['id' => 10, 'agent_id' => 1, 'server_ref' => 'srv1', 'verb' => 'server.restart', 'status' => 'done', 'created_at' => $old],
+            ['id' => 11, 'agent_id' => 1, 'server_ref' => 'srv1', 'verb' => 'server.restart', 'status' => 'queued', 'created_at' => $old],
+        ]);
+
+        $this->assertSame(1, $this->app()->getContainer()->make(Dispatcher::class)->pruneFinished());
+        $this->assertSame([1, 11], $db->table('garrison_commands')->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all(), 'Recent, and still waiting, stay');
+    }
+
+    #[Test]
+    public function a_poll_looks_its_servers_up_once_however_many_it_reports()
+    {
+        $db = $this->database();
+        $poll = function (int $servers) use ($db) {
+            $db->table('garrison_commands')->insert(['agent_id' => 1, 'server_ref' => 'srv1', 'verb' => 'server.status', 'status' => 'queued', 'created_at' => Carbon::now()]);
+            $reports = array_map(fn ($n) => ['server' => "srv$n", 'state' => 'running'], range(1, $servers));
+
+            $db->flushQueryLog();
+            $db->enableQueryLog();
+            $this->call('POST', '/api/garrison/agent/poll', null, ['servers' => $reports], ['Authorization' => 'Bearer '.$this->token]);
+            $db->disableQueryLog();
+
+            return count(array_filter(array_column($db->getQueryLog(), 'query'), fn ($q) => str_starts_with($q, 'select') && str_contains($q, 'garrison_servers')));
+        };
+
+        $this->assertSame($poll(1), $poll(5));
+    }
+
+    #[Test]
+    public function unpairing_removes_the_servers_stored_images()
+    {
+        $disk = $this->app()->getContainer()->make(Factory::class)->disk('flarum-assets');
+        $disk->put('garrison/1-test.png', 'x');
+        $this->database()->table('garrison_servers')->where('id', 1)->update(['icon_url' => $disk->url('garrison/1-test.png')]);
+
+        $this->assertSame(204, $this->call('DELETE', '/api/garrison-agents/1', 1)[0]);
+        $this->assertFalse($disk->exists('garrison/1-test.png'));
     }
 }

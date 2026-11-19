@@ -2,7 +2,7 @@
 
 namespace ErnestDefoe\Garrison\Health;
 
-use Symfony\Contracts\Translation\TranslatorInterface;
+use Flarum\Locale\TranslatorInterface;
 
 /**
  * What a health report says, in the forum's language.

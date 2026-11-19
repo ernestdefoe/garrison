@@ -1,3 +1,4 @@
+import { waitForCommand } from '../../common/commands';
 import { registerAdminSlot } from '../slots';
 
 export type { AdminSlot, SlotName } from '../slots';
@@ -10,6 +11,7 @@ export type { AdminSlot, SlotName } from '../slots';
 const api = Object.freeze({
   version: 2,
   registerAdminSlot,
+  awaitCommand: waitForCommand,
 });
 
 export default api;

@@ -154,20 +154,27 @@ class GarrisonTest extends TestCase
         [, $body] = $this->call('POST', '/api/garrison/servers/1/command', 3, ['verb' => 'server.restart']);
         $id = $body['data']['id'];
 
-        $this->assertSame(200, $this->call('GET', "/api/garrison/commands/$id", 3)[0]);
-        $this->assertSame(404, $this->call('GET', "/api/garrison/commands/$id", 2)[0]);
-        $this->assertSame(200, $this->call('GET', "/api/garrison/commands/$id", 1)[0]);
+        $this->assertSame(200, $this->call('GET', "/api/garrison-commands/$id", 3)[0]);
+        $this->assertSame(404, $this->call('GET', "/api/garrison-commands/$id", 2)[0]);
+        $this->assertSame(200, $this->call('GET', "/api/garrison-commands/$id", 1)[0]);
     }
 
     #[Test]
     public function the_console_is_for_console_permission_holders()
     {
-        $this->assertSame(403, $this->call('GET', '/api/garrison/servers/1/console', 3)[0], 'View and control are not the console');
-        $this->assertSame(403, $this->call('GET', '/api/garrison/servers/1/console', null)[0]);
+        $lines = function (?int $actor, int $server) {
+            $request = $this->request('GET', '/api/garrison-console-lines', $actor ? ['authenticatedAs' => $actor] : [])
+                ->withQueryParams(['filter' => ['server' => (string) $server]]);
+            $response = $this->send($request);
+            $body = json_decode((string) $response->getBody(), true);
 
-        [$status, $body] = $this->call('GET', '/api/garrison/servers/1/console', 1);
-        $this->assertSame(200, $status);
-        $this->assertSame(['[chat] someone: hi'], array_column($body['lines'], 'text'));
+            return [$response->getStatusCode(), array_map(fn ($r) => $r['attributes']['text'], $body['data'] ?? [])];
+        };
+
+        $this->assertSame([200, []], $lines(3, 1), 'View and control are not the console');
+        $this->assertSame(401, $lines(null, 1)[0]);
+        $this->assertSame([200, ['[chat] someone: hi']], $lines(1, 1));
+        $this->assertSame([200, []], $lines(1, 2), 'Another server\'s console is not this one');
     }
 
     #[Test]

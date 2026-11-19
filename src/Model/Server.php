@@ -68,6 +68,9 @@ class Server extends AbstractModel
 {
     protected $table = 'garrison_servers';
 
+    /** No report for this long, and what is shown is a memory, not a fact. */
+    public const STALE_SECONDS = 90;
+
     /*
      * 🚨 Set once at boot by GarrisonServiceProvider, the way core hands its
      * models their collaborators (User::setHasher, User::setGate): a model is
@@ -384,6 +387,20 @@ class Server extends AbstractModel
             return true;
         }
 
-        return $this->last_status_at->lt(Carbon::now()->subSeconds(90));
+        return $this->last_status_at->lt(Carbon::now()->subSeconds(self::STALE_SECONDS));
+    }
+
+    /**
+     * The same rule as isStale(), as a query: servers whose agent has not
+     * reported within STALE_SECONDS.
+     *
+     * @param Builder<$this> $query
+     * @return Builder<$this>
+     */
+    public function scopeStale(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $q) => $q
+            ->whereNull('last_status_at')
+            ->orWhere('last_status_at', '<', Carbon::now()->subSeconds(self::STALE_SECONDS)));
     }
 }

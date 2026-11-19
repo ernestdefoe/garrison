@@ -6,14 +6,14 @@
 
 use ErnestDefoe\Garrison\Access\ServerPolicy;
 use ErnestDefoe\Garrison\Api\Controller\AgentPollController;
-use ErnestDefoe\Garrison\Api\Controller\CommandStatusController;
-use ErnestDefoe\Garrison\Api\Controller\ConsoleController;
 use ErnestDefoe\Garrison\Api\Controller\FetchIconController;
 use ErnestDefoe\Garrison\Api\Controller\ListServersController;
 use ErnestDefoe\Garrison\Api\Controller\QueueCommandController;
 use ErnestDefoe\Garrison\Api\Controller\UploadIconController;
 use ErnestDefoe\Garrison\Api\ForumMachinery;
 use ErnestDefoe\Garrison\Api\Resource\AgentResource;
+use ErnestDefoe\Garrison\Api\Resource\CommandResource;
+use ErnestDefoe\Garrison\Api\Resource\ConsoleLineResource;
 use ErnestDefoe\Garrison\Api\Resource\IdentityResource;
 use ErnestDefoe\Garrison\Api\Resource\IncidentResource;
 use ErnestDefoe\Garrison\Api\Resource\ScheduleResource;
@@ -21,10 +21,17 @@ use ErnestDefoe\Garrison\Api\Resource\ServerResource;
 use ErnestDefoe\Garrison\Console\HealthCommand;
 use ErnestDefoe\Garrison\Console\PairCommand;
 use ErnestDefoe\Garrison\GarrisonServiceProvider;
+use ErnestDefoe\Garrison\Listener\ForgetDeletedUser;
+use ErnestDefoe\Garrison\Model\ConsoleLine;
 use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Notification\ServerIncidentBlueprint;
+use ErnestDefoe\Garrison\Search\ConsoleLineSearcher;
+use ErnestDefoe\Garrison\Search\ConsoleServerFilter;
+use ErnestDefoe\Garrison\Search\ConsoleSinceFilter;
 use Flarum\Api\Resource\ForumResource;
 use Flarum\Extend;
+use Flarum\Search\Database\DatabaseSearchDriver;
+use Flarum\User\Event\Deleted as UserDeleted;
 use Illuminate\Console\Scheduling\Event;
 
 return [
@@ -64,13 +71,14 @@ return [
     (new Extend\Csrf())->exemptRoute('garrison.agent.poll'),
 
     /*
-     * The JSON:API resources cover the admin panel's data (hosts, servers,
-     * incidents, schedules, linked identities). The routes below are the
-     * actions that are not CRUD: the agent's long-poll, the forum's per-actor
-     * server list, queueing a command and reading its outcome, reading a
-     * console, and a server's image.
+     * The JSON:API resources: hosts, servers, incidents, schedules, linked
+     * identities, a command's outcome and a server's console. The routes
+     * below are what is not a resource: the agent's long-poll, the forum's
+     * per-actor server list, queueing a command, and a server's image.
      */
     new Extend\ApiResource(AgentResource::class),
+    new Extend\ApiResource(CommandResource::class),
+    new Extend\ApiResource(ConsoleLineResource::class),
     new Extend\ApiResource(ServerResource::class),
     new Extend\ApiResource(IncidentResource::class),
     new Extend\ApiResource(ScheduleResource::class),
@@ -83,14 +91,20 @@ return [
         ->post('/garrison/agent/poll', 'garrison.agent.poll', AgentPollController::class)
         ->get('/garrison/servers', 'garrison.servers', ListServersController::class)
         ->post('/garrison/servers/{id}/command', 'garrison.command', QueueCommandController::class)
-        ->get('/garrison/servers/{id}/console', 'garrison.console', ConsoleController::class)
-        ->get('/garrison/commands/{id}', 'garrison.command.status', CommandStatusController::class)
         ->post('/garrison/admin/servers/{id}/icon', 'garrison.admin.icon', UploadIconController::class)
         ->post('/garrison/admin/servers/{id}/fetch-icon', 'garrison.admin.fetchIcon', FetchIconController::class),
+
+    (new Extend\SearchDriver(DatabaseSearchDriver::class))
+        ->addSearcher(ConsoleLine::class, ConsoleLineSearcher::class)
+        ->addFilter(ConsoleLineSearcher::class, ConsoleServerFilter::class)
+        ->addFilter(ConsoleLineSearcher::class, ConsoleSinceFilter::class),
 
     // Five permissions, read in one place. See ServerPolicy.
     (new Extend\Policy())
         ->modelPolicy(Server::class, ServerPolicy::class),
+
+    (new Extend\Event())
+        ->listen(UserDeleted::class, ForgetDeletedUser::class),
 
     (new Extend\View())
         ->namespace('ernestdefoe-garrison', __DIR__.'/views'),

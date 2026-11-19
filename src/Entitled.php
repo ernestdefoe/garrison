@@ -2,17 +2,17 @@
 
 namespace ErnestDefoe\Garrison;
 
-use ErnestDefoe\Garrison\Model\GarrisonAgent;
 use ErnestDefoe\Garrison\Model\Server;
 use Flarum\Settings\SettingsRepositoryInterface;
 
 /**
- * Which host and which server the free tier covers.
+ * Which server the free tier covers.
  *
  * 🚨 The cap needs a deterministic answer to *which one*, and the wrong answer
  * locks somebody out of the server they actually care about.
  *
- * So: the operator chooses, and until they do it is the oldest by id — stable,
+ * So: the operator chooses (the admin panel's "Free edition" section), and
+ * until they do it is the oldest by id — stable,
  * and it does not move when a host goes offline or a name changes. The choice
  * matters most at the moment pro is removed, when somebody with three servers
  * has to be able to say which one stays live rather than have Garrison pick.
@@ -25,7 +25,6 @@ use Flarum\Settings\SettingsRepositoryInterface;
  */
 class Entitled
 {
-    public const AGENT_SETTING = 'ernestdefoe-garrison.entitled_agent_id';
     public const SERVER_SETTING = 'ernestdefoe-garrison.entitled_server_id';
 
     public function __construct(
@@ -47,30 +46,9 @@ class Entitled
         );
     }
 
-    /** Every agent id this install may use, or null for all of them. */
-    public function agentIds(): ?array
-    {
-        if (Edition::maxHosts() === null) {
-            return null;
-        }
-
-        return $this->pick(
-            GarrisonAgent::query()->orderBy('id')->pluck('id')->all(),
-            (int) $this->settings->get(self::AGENT_SETTING),
-            Edition::maxHosts()
-        );
-    }
-
     public function allowsServer(?int $id): bool
     {
         $ids = $this->serverIds();
-
-        return $ids === null || ($id !== null && in_array($id, $ids, true));
-    }
-
-    public function allowsAgent(?int $id): bool
-    {
-        $ids = $this->agentIds();
 
         return $ids === null || ($id !== null && in_array($id, $ids, true));
     }

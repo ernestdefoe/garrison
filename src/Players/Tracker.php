@@ -75,20 +75,25 @@ class Tracker
     }
 
     /**
-     * Close every open session for a server.
+     * Close every open session on these servers.
      *
      * 🚨 Called when a server stops or its agent goes silent. Left alone, a
      * crashed server's sessions run until somebody notices — and every hour of
      * downtime is counted as playtime for whoever happened to be on when it
      * fell over, which is worse than useless: a leaderboard that rewards being
      * online during an outage.
+     *
+     * One query for all the servers given.
+     *
+     * @param array<int, int> $serverIds
      */
-    public function closeAll(Server $server): int
+    public function closeAllFor(array $serverIds): int
     {
-        $sessions = PlaySession::query()
-            ->where('server_id', $server->id)
-            ->open()
-            ->get();
+        if ($serverIds === []) {
+            return 0;
+        }
+
+        $sessions = PlaySession::query()->whereIn('server_id', $serverIds)->open()->get();
 
         foreach ($sessions as $session) {
             $this->close($session);

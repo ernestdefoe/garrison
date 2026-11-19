@@ -1,4 +1,5 @@
 import app from 'flarum/forum/app';
+import Link from 'flarum/common/components/Link';
 import Component, { type ComponentAttrs } from 'flarum/common/Component';
 import type Mithril from 'mithril';
 import LoadingIndicator from 'flarum/common/components/LoadingIndicator';
@@ -100,7 +101,7 @@ export default class ServerList extends Component<ServerListAttrs> {
      */
     return (
       <li className={'GarrisonServer' + (stale ? ' GarrisonServer--stale' : '')} key={s.id}>
-        <a className="GarrisonServer-link" href={app.route('garrison.server', { id: String(s.id) })} config={m.route.link} title={s.name}>
+        <Link className="GarrisonServer-link" href={app.route('garrison.server', { id: String(s.id) })} title={s.name}>
           {/*
             🚨 The dot, the mark and the name are ONE group that never breaks
             up. Left to wrap freely they took three lines in a narrow fof panel
@@ -114,7 +115,7 @@ export default class ServerList extends Component<ServerListAttrs> {
             <span className="GarrisonServer-name">{s.name}</span>
           </span>
           <span className="GarrisonServer-players">{this.detail(s, stale)}</span>
-        </a>
+        </Link>
       </li>
     );
   }

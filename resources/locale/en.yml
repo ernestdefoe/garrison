@@ -6,6 +6,7 @@ ernestdefoe-garrison:
       not_permitted: You do not have permission to do that to this server.
       name_required: Give the host a name.
       needs_pro: That is part of Garrison Pro. This forum is running the free edition, which covers one host and one server.
+      busy: Another change to the hosts is in progress. Try again in a moment.
       host_limit: "The free edition of Garrison covers {max} host. Garrison Pro removes the limit."
       upload_failed: That file did not arrive. Try again.
       not_an_image: That is not an image Garrison can use. PNG, JPEG, GIF or WebP.
@@ -442,6 +443,9 @@ ernestdefoe-garrison:
     token_copied: I have copied it
 
     servers: Servers
+    free_edition: Free edition
+    free_edition_help: The free edition shows and commands one server. Choose which; the others keep running and keep being recorded, and Garrison Pro shows them all.
+    free_edition_oldest: The oldest server (default)
     field_name: Name
     field_join_address: Address
     field_join_password: Password

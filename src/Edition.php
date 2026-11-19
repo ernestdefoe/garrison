@@ -102,12 +102,6 @@ class Edition
             : self::FREE_VERBS;
     }
 
-    /** True when the verb exists but belongs to the tier this install has not got. */
-    public static function isProVerb(string $verb): bool
-    {
-        return in_array($verb, self::PRO_VERBS, true);
-    }
-
     /** Null means unlimited. */
     public static function maxHosts(): ?int
     {

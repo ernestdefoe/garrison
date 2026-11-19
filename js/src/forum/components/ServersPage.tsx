@@ -1,4 +1,5 @@
 import app from 'flarum/forum/app';
+import Link from 'flarum/common/components/Link';
 import Page from 'flarum/common/components/Page';
 import Button from 'flarum/common/components/Button';
 import LoadingIndicator from 'flarum/common/components/LoadingIndicator';
@@ -99,9 +100,7 @@ export default class ServersPage extends Page {
         <span className={`GarrisonServer-state GarrisonServer-state--${s.state}`} aria-hidden="true" />
         <span className="GarrisonCard-mark">{serverMark(s, 26)}</span>
         <h3 className="GarrisonCard-name">
-          <a href={app.route('garrison.server', { id: String(s.id) })} config={m.route.link}>
-            {s.name}
-          </a>
+          <Link href={app.route('garrison.server', { id: String(s.id) })}>{s.name}</Link>
         </h3>
         <span className="GarrisonCard-state">{stateLabel(s.state)}</span>
         <ServerControls server={s} />

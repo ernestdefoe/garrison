@@ -1,4 +1,5 @@
 import app from 'flarum/forum/app';
+import Link from 'flarum/common/components/Link';
 import { extend } from 'flarum/common/extend';
 
 import IndexPage from 'flarum/forum/components/IndexPage';
@@ -74,9 +75,9 @@ app.initializers.add('ernestdefoe-garrison', () => {
             sidebar item behaves on this forum. A widget that shows three
             servers and offers no way to the rest is a dead end.
           */}
-          <a className="GarrisonSidebar-more" href={app.route('garrison')} config={m.route.link}>
+          <Link className="GarrisonSidebar-more" href={app.route('garrison')}>
             {app.translator.trans('ernestdefoe-garrison.forum.see_all')}
-          </a>
+          </Link>
         </h4>
         <ServerList />
       </div>,

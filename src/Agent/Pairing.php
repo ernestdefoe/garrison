@@ -4,10 +4,13 @@ namespace ErnestDefoe\Garrison\Agent;
 
 use Carbon\Carbon;
 use ErnestDefoe\Garrison\Edition;
+use ErnestDefoe\Garrison\Game\Artwork;
 use ErnestDefoe\Garrison\Model\GarrisonAgent;
 use ErnestDefoe\Garrison\Model\Server;
 use Flarum\Foundation\ValidationException;
 use Flarum\Locale\TranslatorInterface;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -22,7 +25,9 @@ class Pairing
 {
     public function __construct(
         protected ConnectionInterface $db,
-        protected TranslatorInterface $translator
+        protected TranslatorInterface $translator,
+        protected Repository $cache,
+        protected Artwork $artwork
     ) {
     }
 
@@ -46,6 +51,33 @@ class Pairing
             ]);
         }
 
+        /*
+         * 🚨 The cap is counted and the host created under one lock, or two
+         * pairings at the same moment could both see room for one more. `get()`,
+         * never `block()`: the other pairing finishes in milliseconds, and this
+         * request says "try again" rather than holding a worker to wait.
+         */
+        $store = $this->cache->getStore();
+        $create = fn () => $this->create($name);
+
+        $paired = $store instanceof LockProvider
+            ? $store->lock('garrison.pairing', 10)->get($create)
+            : $create();
+
+        if ($paired === false) {
+            throw new ValidationException([
+                'name' => $this->translator->trans('ernestdefoe-garrison.api.errors.busy'),
+            ]);
+        }
+
+        return $paired;
+    }
+
+    /**
+     * @return array{0: GarrisonAgent, 1: string}
+     */
+    protected function create(string $name): array
+    {
         $max = Edition::maxHosts();
 
         if ($max !== null && GarrisonAgent::query()->count() >= $max) {
@@ -77,11 +109,14 @@ class Pairing
      * transaction: its servers and their incidents, schedules, linked
      * identities and play sessions, and its commands and console lines.
      * Leaving them would show an operator servers that can never update again
-     * and that no button can affect. The foreign keys cascade the same way;
-     * the deletes here make it explicit, and complete on any database.
+     * and that no button can affect. Their stored images go too, after the
+     * rows. The foreign keys cascade the same way; the deletes here make it
+     * explicit, and complete on any database.
      */
     public function unpair(GarrisonAgent $agent): void
     {
+        $icons = Server::query()->where('agent_id', $agent->id)->whereNotNull('icon_url')->pluck('icon_url')->all();
+
         $this->db->transaction(function () use ($agent) {
             $serverIds = Server::query()->where('agent_id', $agent->id)->pluck('id')->all();
 
@@ -96,5 +131,10 @@ class Pairing
             Server::query()->where('agent_id', $agent->id)->delete();
             $agent->delete();
         });
+
+        // Their stored images too, once the rows are gone.
+        foreach ($icons as $icon) {
+            $this->artwork->discard($icon);
+        }
     }
 }

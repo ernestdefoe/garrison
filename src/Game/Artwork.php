@@ -306,14 +306,28 @@ class Artwork
         $server->updated_at = Carbon::now();
         $server->save();
 
-        if ($previous) {
-            $old = 'garrison/'.basename(parse_url($previous, PHP_URL_PATH) ?: '');
-
-            if (str_starts_with($old, 'garrison/') && $disk->exists($old)) {
-                $disk->delete($old);
-            }
-        }
+        $this->discard($previous);
 
         return $server->icon_url;
+    }
+
+    /**
+     * Delete an image Garrison stored, by its URL. Only ever a file under
+     * garrison/ on the assets disk: the name is reduced to its basename, so a
+     * URL can never point the delete anywhere else.
+     */
+    public function discard(?string $iconUrl): void
+    {
+        $name = basename((string) parse_url((string) $iconUrl, PHP_URL_PATH));
+
+        if ($name === '' || $name === '.' || $name === '..') {
+            return;
+        }
+
+        $disk = $this->filesystem->disk('flarum-assets');
+
+        if ($disk->exists('garrison/'.$name)) {
+            $disk->delete('garrison/'.$name);
+        }
     }
 }

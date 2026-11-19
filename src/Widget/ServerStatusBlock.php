@@ -5,7 +5,7 @@ namespace ErnestDefoe\Garrison\Widget;
 use ErnestDefoe\Garrison\Model\Server;
 use Ernestdefoe\PageBuilder\Block\BlockInterface;
 use Flarum\User\User;
-use Symfony\Contracts\Translation\TranslatorInterface;
+use Flarum\Locale\TranslatorInterface;
 
 /**
  * Garrison's server-status widget, as a Page Builder block.

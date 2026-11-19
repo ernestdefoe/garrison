@@ -105,7 +105,6 @@ export default class ServerControls extends Component<ServerControlsAttrs> {
   }
 }
 
-/** Flatten a translator result to a plain string for window.confirm. */
 /** The server's own reason when it gave one, else a generic line. */
 function readError(e: unknown): string {
   const detail = (e as { response?: { errors?: Array<{ detail?: string; code?: string }> } })?.response?.errors?.[0];

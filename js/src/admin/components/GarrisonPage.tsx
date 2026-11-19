@@ -11,6 +11,7 @@ import AlertsSection from './AlertsSection';
 import HostsSection from './HostsSection';
 import ServerSettings from './ServerSettings';
 import IncidentList from './IncidentList';
+import FreeEditionSection from './FreeEditionSection';
 
 /**
  * The admin screen: pair hosts, and set the things an operator owns.
@@ -64,6 +65,7 @@ export default class GarrisonPage extends ExtensionPage {
             </section>
           ) : null}
           {slotFor('page', { identities: data.identities, servers: data.servers, onchange: reload })}
+          {'ernestdefoe-garrison-pro' in flarum.extensions ? null : <FreeEditionSection page={this} servers={data.servers} />}
           <IncidentList data={data} />
         </div>
       </div>
