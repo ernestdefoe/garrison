@@ -10,7 +10,7 @@ import { hostedElsewhere } from './placement';
 export { default as extend } from './extend';
 
 // garrison-pro builds against this (`ext:ernestdefoe/garrison/forum/api`).
-export * as api from './api';
+export { default as api } from './api';
 
 /**
  * 🚨 Every host is optional. Garrison must render with none of the four widget

@@ -2,8 +2,7 @@ import type Mithril from 'mithril';
 
 /**
  * Where garrison-pro adds to the admin panel, through `registerAdminSlot`
- * (imported as `ext:ernestdefoe/garrison/admin/slots`). The free package does
- * not contain the paid components.
+ * (see admin/api). The free package does not contain the paid components.
  *
  *   page   — a whole section, level with Garrison's own.
  *   host   — per paired host (provisioning: an install lands on ONE machine).

@@ -9,8 +9,9 @@ import { registerEditorWidgets, type WidgetsApp } from '../common/fofWidgets';
  */
 export { default as extend } from './extend';
 
-// garrison-pro registers its admin components through this.
-export { registerAdminSlot } from './slots';
+// garrison-pro registers its admin components through this
+// (`ext:ernestdefoe/garrison/admin/api`).
+export { default as api } from './api';
 
 app.initializers.add('ernestdefoe-garrison', () => {
   // FoF's layout editor lists only widgets the admin registers too.

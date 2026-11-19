@@ -6,7 +6,7 @@ import type { GarrisonServerRow } from './types';
  * Panels garrison-pro adds to a server's page (backups, settings, players).
  *
  * 🚨 The free package does not CONTAIN the paid panels; pro registers them
- * through `registerPanel` (see api.ts), and the server page draws whatever is
+ * through `registerPanel` (see forum/api), and the server page draws whatever is
  * registered.
  */
 export interface Panel {

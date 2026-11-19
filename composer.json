@@ -25,6 +25,9 @@
         "flarum/core": "^2.0",
         "guzzlehttp/guzzle": "^7.0"
     },
+    "conflict": {
+        "ernestdefoe/garrison-pro": "<1.1.0"
+    },
     "autoload": {
         "psr-4": {
             "ErnestDefoe\\Garrison\\": "src/"
