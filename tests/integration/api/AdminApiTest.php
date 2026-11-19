@@ -268,4 +268,32 @@ class AdminApiTest extends TestCase
         $this->assertSame(204, $this->call('DELETE', '/api/garrison-agents/1', 1)[0]);
         $this->assertFalse($disk->exists('garrison/1-test.png'));
     }
+
+    #[Test]
+    public function the_server_list_costs_the_same_queries_for_two_servers_or_eight()
+    {
+        Edition::enablePro();
+        $db = $this->database();
+        $count = function (?int $actor) use ($db) {
+            $this->app()->getContainer()->make(Repository::class)->forget('garrison.servers.guest');
+            $db->flushQueryLog();
+            $db->enableQueryLog();
+            [$status] = $this->call('GET', '/api/garrison/servers', $actor);
+            $db->disableQueryLog();
+            $this->assertSame(200, $status);
+
+            return count(array_filter(array_column($db->getQueryLog(), 'query'), fn ($q) => str_contains($q, 'garrison_') || str_contains($q, 'group') || str_contains($q, 'permission')));
+        };
+
+        $two = [$count(null), $count(1)];
+
+        for ($id = 3; $id <= 8; $id++) {
+            $db->table('garrison_servers')->insert(['id' => $id, 'agent_id' => 1, 'ref' => "srv$id", 'name' => "Server $id", 'driver' => 'process', 'state' => 'running', 'is_public' => true, 'created_at' => Carbon::now()]);
+        }
+
+        [$guest, $admin] = [$count(null), $count(1)];
+        $this->assertLessThanOrEqual($two[0], $guest, 'Guest: never more queries for more servers');
+        $this->assertLessThanOrEqual($two[1], $admin, 'Admin: never more queries for more servers');
+    }
 }
+
