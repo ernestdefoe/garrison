@@ -1,5 +1,7 @@
 import app from 'flarum/forum/app';
 
+import type { CommandOutcome, GarrisonServerRow } from './types';
+
 /**
  * The single source every Garrison surface reads.
  *
@@ -20,12 +22,12 @@ import app from 'flarum/forum/app';
  */
 const POLL_MS = 30000;
 
-let servers = [];
+let servers: GarrisonServerRow[] = [];
 let loaded = false;
-let error = null;
-let inflight = null;
-let timer = null;
-const listeners = new Set();
+let error: unknown = null;
+let inflight: Promise<void> | null = null;
+let timer: ReturnType<typeof setInterval> | null = null;
+const listeners = new Set<() => void>();
 
 function notify() {
   listeners.forEach((fn) => fn());
@@ -36,11 +38,11 @@ function notify() {
  * Fetch once. Concurrent callers share the same promise rather than each
  * firing their own request — which is the entire point of this module.
  */
-export function refresh() {
+export function refresh(): Promise<void> {
   if (inflight) return inflight;
 
   inflight = app
-    .request({ method: 'GET', url: app.forum.attribute('apiUrl') + '/garrison/servers' })
+    .request<{ data: GarrisonServerRow[] }>({ method: 'GET', url: app.forum.attribute<string>('apiUrl') + '/garrison/servers' })
     .then((res) => {
       servers = res && Array.isArray(res.data) ? res.data : [];
       loaded = true;
@@ -61,7 +63,7 @@ export function refresh() {
   return inflight;
 }
 
-export function subscribe(fn) {
+export function subscribe(fn: () => void): () => void {
   listeners.add(fn);
 
   if (!loaded) refresh();
@@ -84,7 +86,7 @@ export function subscribe(fn) {
   };
 }
 
-export function all() {
+export function all(): GarrisonServerRow[] {
   return servers;
 }
 
@@ -97,17 +99,17 @@ export function all() {
  * them ends up leaking a join password to somebody the other correctly refuses.
  * One payload, shaped once per actor, is the whole design of this store.
  */
-export function byId(id) {
+export function byId(id: number | string): GarrisonServerRow | null {
   const n = Number(id);
 
   return servers.find((s) => s.id === n) || null;
 }
 
-export function isLoaded() {
+export function isLoaded(): boolean {
   return loaded;
 }
 
-export function lastError() {
+export function lastError(): unknown {
   return error;
 }
 
@@ -117,11 +119,11 @@ export function lastError() {
  * to a poll window to act and an immediate refetch would show the old state
  * and look like the button did nothing.
  */
-export function command(serverId, verb, params = {}) {
+export function command(serverId: number, verb: string, params: Record<string, unknown> = {}): Promise<{ data: { id: number; status: string } }> {
   return app
-    .request({
+    .request<{ data: { id: number; status: string } }>({
       method: 'POST',
-      url: app.forum.attribute('apiUrl') + `/garrison/servers/${serverId}/command`,
+      url: app.forum.attribute<string>('apiUrl') + `/garrison/servers/${serverId}/command`,
       body: { verb, params },
     })
     .then((res) => {
@@ -144,15 +146,15 @@ export function command(serverId, verb, params = {}) {
  * command may well still succeed, and "we stopped watching" is a different and
  * more honest thing to say than "it failed".
  */
-export function awaitCommand(id, { attempts = 45, everyMs = 2000 } = {}) {
+export function awaitCommand(id: number, { attempts = 45, everyMs = 2000 } = {}): Promise<CommandOutcome> {
   let left = attempts;
 
-  return new Promise((resolve) => {
+  return new Promise<CommandOutcome>((resolve) => {
     const tick = () => {
       app
-        .request({ method: 'GET', url: app.forum.attribute('apiUrl') + `/garrison/commands/${id}` })
+        .request<{ data?: CommandOutcome }>({ method: 'GET', url: app.forum.attribute<string>('apiUrl') + `/garrison/commands/${id}` })
         .then((res) => {
-          const c = (res && res.data) || {};
+          const c: CommandOutcome = res?.data ?? { status: 'unknown' };
 
           if (c.status === 'done' || c.status === 'failed' || c.status === 'expired') {
             refresh();

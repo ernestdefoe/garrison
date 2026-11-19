@@ -1,4 +1,7 @@
-import { fof, hasFofWidgets, placed } from '../common/fofWidgets';
+import type ForumApplication from 'flarum/forum/ForumApplication';
+import type Mithril from 'mithril';
+
+import { fof, hasFofWidgets, placed, type WidgetsApp } from '../common/fofWidgets';
 
 /**
  * The widget-host adapters.
@@ -14,43 +17,26 @@ import { fof, hasFofWidgets, placed } from '../common/fofWidgets';
  * there can never break the forum's whole JS bundle.
  */
 
-/**
- * `flarum` is a global the bundle never imports. Reached through globalThis so
- * that its absence is `undefined` rather than a ReferenceError, which would
- * throw out of an initializer and take the forum's whole JS bundle with it.
- */
-function flarumGlobal() {
-  return typeof globalThis !== 'undefined' ? globalThis.flarum : undefined;
-}
+type MakeContent = (host: string) => Mithril.Children;
 
 /**
- * Register with every host that is present.
- *
- * 🚨 Registering with a host is NOT placing a widget in it. Every host here
- * gives the operator the OPTION of a Garrison widget; whether they took it is
- * answered later, by placement.ts, from mounts that actually exist. An earlier
- * version answered it here — and a forum with Bespoke installed but no
- * Garrison block placed got no widget anywhere at all, because the stock
- * sidebar had stood down for a placement nobody made.
- *
- * @param {object} app
- * @param {(host: string) => any} makeContent renders the shared ServerList,
- *   tagged with the host placing it
+ * The other extensions' own registration queues: their contract, read at
+ * runtime because neither is a build-time dependency of Garrison.
  */
-export default function registerWidgetHosts(app, makeContent) {
-  registerFofWidget(app, makeContent);
-  registerBespoke(app, makeContent);
-  registerPageBuilder(app, makeContent);
+const queues = globalThis as unknown as {
+  BespokeWidgetQueue?: unknown[];
+  PageBuilderBlockQueue?: unknown[];
+};
+
+const installed = (id: string) => !!flarum?.extensions && id in flarum.extensions;
+
+export default function registerWidgetHosts(app: ForumApplication, makeContent: MakeContent): void {
+  registerFofWidget(app as ForumApplication & WidgetsApp, makeContent);
+  registerBespoke(makeContent);
+  registerPageBuilder(makeContent);
 }
 
-/**
- * fof/forum-widgets-core.
- *
- * ⚠️ The package is `fof/forum-widgets-core` and its extension id is
- * `fof-forum-widgets-core` — not `fof/widgets-core`, which is a different
- * (older) thing and the name everybody reaches for first.
- */
-function registerFofWidget(app, makeContent) {
+function registerFofWidget(app: ForumApplication & WidgetsApp, makeContent: MakeContent): boolean {
   if (!hasFofWidgets()) return false;
 
   const Widgets = fof('common/extend/Widgets');
@@ -58,7 +44,7 @@ function registerFofWidget(app, makeContent) {
 
   // Present but not resolvable means a version whose internals moved. Decline
   // quietly and let the stock sidebar carry it, rather than throwing out of an
-  // initializer and taking the forum's JS down.
+  // initializer and taking every extension after this one down with it.
   if (!Widgets || !WidgetBase || !app.widgets) return false;
 
   class GarrisonServersWidget extends WidgetBase {
@@ -71,7 +57,7 @@ function registerFofWidget(app, makeContent) {
     }
 
     title() {
-      return app.translator.trans('ernestdefoe-garrison.forum.title');
+      return app.translator.trans('ernestdefoe-garrison.forum.title', {});
     }
 
     content() {
@@ -83,8 +69,6 @@ function registerFofWidget(app, makeContent) {
     .add({
       key: 'garrisonServers',
       component: GarrisonServersWidget,
-      // 🚨 Opt-in: shown only where the admin placed it in FoF's layout editor
-      // (see common/fofWidgets.ts). Until then the stock sidebar carries it.
       isDisabled: () => !placed(app, 'ernestdefoe-garrison', 'garrisonServers'),
       isUnique: true,
       placement: 'end',
@@ -95,42 +79,16 @@ function registerFofWidget(app, makeContent) {
   return true;
 }
 
-/**
- * Page Builder.
- *
- * 🚨 The ONLY host of the four with a server half, and this is just the client
- * half — src/Widget/ServerStatusBlock.php is the other, registered from
- * extend.php and responsible for deciding what this actor may see. So this
- * component renders what it was HANDED and never asks for more: the join
- * details are in `block.data` only when the server decided they should be.
- *
- * 🚨 Registered through `window.PageBuilderBlockQueue`, not by touching the
- * registry directly, for the same reason Bespoke uses a queue: which of two
- * extensions initialises first is not something either of them decides, and a
- * block registered too early is a block missing from the page with nothing in
- * the console to say why.
- *
- * 🚨 This half did not exist until it was tested against a real Page Builder
- * install. The PHP half registered, resolved and gated correctly all along —
- * which is exactly why nobody noticed: every test that could be written
- * without the other extension passed.
- */
-function registerPageBuilder(app, makeContent) {
-  const flarum = flarumGlobal();
+function registerPageBuilder(makeContent: MakeContent): boolean {
+  if (!installed('ernestdefoe-page-builder')) return false;
 
-  if (!flarum?.extensions || !('ernestdefoe-page-builder' in flarum.extensions)) return false;
-
-  globalThis.PageBuilderBlockQueue = globalThis.PageBuilderBlockQueue || [];
-
-  globalThis.PageBuilderBlockQueue.push({
-    // 🚨 Matches ServerStatusBlock::type() exactly. A mismatch is silent: the
-    // server resolves data for a block the client never renders.
+  (queues.PageBuilderBlockQueue ??= []).push({
     type: 'garrison-server-status',
     component: {
-      view(vnode) {
-        const settings = vnode.attrs?.block?.settings || {};
+      view(vnode: Mithril.Vnode<{ block?: { settings?: { compact?: boolean } } }>) {
+        const compact = !!vnode.attrs?.block?.settings?.compact;
 
-        return <div className={'GarrisonPageBuilderBlock' + (settings.compact ? ' is-compact' : '')}>{makeContent('page-builder')}</div>;
+        return <div className={'GarrisonPageBuilderBlock' + (compact ? ' is-compact' : '')}>{makeContent('page-builder')}</div>;
       },
     },
   });
@@ -139,50 +97,20 @@ function registerPageBuilder(app, makeContent) {
 }
 
 /**
- * Bespoke.
- *
- * 🚨 Registered through `window.BespokeWidgetQueue`, NOT by calling
- * `app.bespoke.widgets.add` directly. The queue is drained on every registry
- * lookup, so it does not matter whether Garrison's initializer runs before or
- * after Bespoke's — and initializer order between two extensions is not
- * something either of them controls.
+ * Bespoke's widget definition: its own registry, so Garrison shows up in
+ * Bespoke's layout editor like any of its built-in widgets.
  */
-function registerBespoke(app, makeContent) {
-  const flarum = flarumGlobal();
+function registerBespoke(makeContent: MakeContent): boolean {
+  if (!installed('ernestdefoe-bespoke')) return false;
 
-  if (!flarum?.extensions || !('ernestdefoe-bespoke' in flarum.extensions)) return false;
-
-  /*
-   * 🚨 TRANSLATION KEYS, not translated text.
-   *
-   * Bespoke's contract is a string: either a dotted key it resolves from the
-   * owning extension's locale, or a plain English literal. Passing what
-   * `trans()` returns breaks that in a way that is easy to miss, because
-   * `trans()` hands back an ARRAY of vnodes — the widget's name happens to
-   * survive (an array concatenates into a string), while its settings panel
-   * calls `.toLowerCase()` on the label and an array does not have one.
-   *
-   * Keys are also the better answer on their own terms: Bespoke resolves them
-   * when it draws the editor, in the reader's own locale, rather than at
-   * whatever moment this initializer happened to run.
-   */
-  const def = {
+  (queues.BespokeWidgetQueue ??= []).push({
     type: 'garrison-servers',
     label: 'ernestdefoe-garrison.forum.title',
     icon: 'fas fa-tower-observation',
-    // Bespoke's own zone names. 'above'/'below' are not zones it has, so the
-    // widget declared itself placeable in the sidebar only.
     zones: ['sidebar', 'above-list', 'below-list', 'footer'],
-    schema: [
-      {
-        key: 'heading',
-        type: 'text',
-        label: 'ernestdefoe-garrison.forum.widget_heading',
-        default: '',
-      },
-    ],
+    schema: [{ key: 'heading', type: 'text', label: 'ernestdefoe-garrison.forum.widget_heading', default: '' }],
     component: {
-      view(vnode) {
+      view(vnode: Mithril.Vnode<{ settings?: { heading?: string } }>) {
         const heading = vnode.attrs?.settings?.heading;
 
         return (
@@ -193,10 +121,7 @@ function registerBespoke(app, makeContent) {
         );
       },
     },
-  };
-
-  globalThis.BespokeWidgetQueue = globalThis.BespokeWidgetQueue || [];
-  globalThis.BespokeWidgetQueue.push(def);
+  });
 
   return true;
 }

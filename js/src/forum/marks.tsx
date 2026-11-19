@@ -1,3 +1,5 @@
+import type { GarrisonServerRow } from './types';
+
 /**
  * The neutral game marks Garrison ships.
  *
@@ -35,11 +37,9 @@ const PATHS = {
 /**
  * Render a mark, or null when there is none for this stem.
  *
- * @param {string} stem
- * @param {number} size
  */
-export function mark(stem, size = 16) {
-  const d = PATHS[stem];
+export function mark(stem: string, size = 16) {
+  const d = (PATHS as Record<string, string>)[stem];
 
   if (!d) return null;
 
@@ -65,7 +65,7 @@ export function mark(stem, size = 16) {
  * What to draw for a server: the operator's own image if they set one, else a
  * shipped mark, else a monogram of the name.
  */
-export function serverMark(server, size = 16) {
+export function serverMark(server: Pick<GarrisonServerRow, 'iconUrl' | 'mark' | 'monogram'>, size = 16) {
   if (server.iconUrl) {
     // 🚨 alt="" and aria-hidden: the server's name is already beside it, and a
     // screen reader announcing "Shattered Pact, image, Shattered Pact" is

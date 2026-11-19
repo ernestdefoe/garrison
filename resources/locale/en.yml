@@ -431,7 +431,7 @@ ernestdefoe-garrison:
     host_name_placeholder: A name for the host
     pair: Pair a host
     unpair: Unpair
-    unpair_confirm: "Unpair {name}? Its {count} server(s) will disappear from the forum until it is paired again."
+    unpair_confirm: "Unpair {name}? {count, plural, =0 {Nothing else is removed.} one {Its server, and everything Garrison recorded about it, is removed from the forum.} other {Its # servers, and everything Garrison recorded about them, are removed from the forum.}}"
     host_seen: "Last heard from {when}"
     host_late: "⚠ Silent since {when}"
     host_never: Has never checked in
@@ -463,6 +463,7 @@ ernestdefoe-garrison:
 
     incidents: Recent incidents
     no_incidents: Nothing has gone wrong yet.
+    incident_restarts: "{count, plural, one {# restart} other {# restarts}}"
 
     permissions:
       # 🚨 Worded so the grid says what each one actually does. "View game

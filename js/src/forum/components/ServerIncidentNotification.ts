@@ -13,6 +13,12 @@ import Notification from 'flarum/forum/components/Notification';
  * the alert did arrive, it just says nothing, so the operator learns to
  * ignore it.
  */
+interface IncidentContent {
+  state?: string;
+  name?: string;
+  summary?: string | null;
+}
+
 export default class ServerIncidentNotification extends Notification {
   icon() {
     const state = this.data().state;
@@ -43,7 +49,7 @@ export default class ServerIncidentNotification extends Notification {
   href() {
     const subject = this.attrs.notification.subject();
 
-    return subject ? app.route('garrison.server', { id: subject.id() }) : app.route('garrison');
+    return subject ? app.route('garrison.server', { id: subject.id() as string }) : app.route('garrison');
   }
 
   content() {
@@ -69,7 +75,7 @@ export default class ServerIncidentNotification extends Notification {
    * `ernestdefoe-garrison.forum.notification.undefined` — in somebody's
    * notification list.
    */
-  key(state) {
+  key(state: string | undefined): string {
     switch (state) {
       case 'recovered':
         return 'recovered';
@@ -82,7 +88,7 @@ export default class ServerIncidentNotification extends Notification {
     }
   }
 
-  data() {
-    return this.attrs.notification.content() || {};
+  data(): IncidentContent {
+    return this.attrs.notification.content<IncidentContent>() || {};
   }
 }

@@ -8,7 +8,11 @@ jobs:
     with:
       enable_bundlewatch: false
       enable_prettier: true
-      enable_typescript: false
+      enable_typescript: true
+      # Type-checked in CI; this extension publishes no typings and does not
+      # use type-coverage.
+      build_typings_script: ''
+      type_coverage_script: ''
       enable_tests: true
       # Node 22.6+ runs the TypeScript placement test directly (type
       # stripping); the reusable workflow defaults to 20.

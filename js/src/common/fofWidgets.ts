@@ -13,18 +13,35 @@ import { extend } from 'flarum/common/extend';
  * editor's list of available widgets.
  */
 
+/** The parts of an app object FoF's widgets add. */
+export interface WidgetsApp {
+  widgets?: {
+    config?: { instances?: Array<{ id?: string } | null> };
+    widgets: Array<{ extension: string }>;
+  };
+}
+
+export interface EditorWidget {
+  key: string;
+  icon: string;
+  title: () => unknown;
+  placement?: string;
+}
+
 /** A module of fof/forum-widgets-core, at runtime — never a build-time import. */
-export function fof(path) {
-  const mod = globalThis.flarum?.reg?.get?.('fof-forum-widgets-core', path);
+// `any`: FoF publishes no types for these classes, and Garrison extends them.
+export function fof(path: string): any {
+  const mod = flarum?.reg?.get('fof-forum-widgets-core', path);
+
   return mod?.default ?? mod;
 }
 
-export function hasFofWidgets() {
-  return !!globalThis.flarum?.extensions && 'fof-forum-widgets-core' in globalThis.flarum.extensions;
+export function hasFofWidgets(): boolean {
+  return !!flarum?.extensions && 'fof-forum-widgets-core' in flarum.extensions;
 }
 
 /** Whether the saved layout places this widget in a section. */
-export function placed(app, extension, key) {
+export function placed(app: WidgetsApp, extension: string, key: string): boolean {
   return (app.widgets?.config?.instances || []).some((i) => i?.id === `${extension}:${key}`);
 }
 
@@ -34,17 +51,13 @@ export function placed(app, extension, key) {
  * no saved layout places goes in the editor's list of available widgets, not
  * into a section — FoF would otherwise draw it placed, while the forum rightly
  * shows nothing until it is saved.
- *
- * @param {object} app the admin app
- * @param {string} extension the extension id
- * @param {{ key: string, icon: string, title: () => any, placement?: string }[]} widgets
  */
-export function registerEditorWidgets(app, extension, widgets) {
+export function registerEditorWidgets(app: WidgetsApp, extension: string, widgets: EditorWidget[]): void {
   const Widgets = fof('common/extend/Widgets');
   const WidgetEditor = fof('admin/components/WidgetEditor');
   if (!Widgets || !WidgetEditor) return;
 
-  extend(WidgetEditor.prototype, 'oninit', function () {
+  extend(WidgetEditor.prototype as { oninit: () => void }, 'oninit', function (this: unknown) {
     const manager = app.widgets;
     if (!manager) return;
 
@@ -65,8 +78,9 @@ export function registerEditorWidgets(app, extension, widgets) {
       add.extend(app, extension);
     }
 
-    const config = this.config || {};
-    const disabled = config.disabled || [];
+    const editor = this as { config?: { disabled?: string[]; instances?: Array<{ id?: string } | null> } };
+    const config = editor.config || {};
+    const disabled: string[] = config.disabled || [];
     const unplaced = widgets
       .map((w) => `${extension}:${w.key}`)
       .filter((id) => !disabled.includes(id) && !(config.instances || []).some((i) => i?.id === id));

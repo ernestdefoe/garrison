@@ -1,8 +1,16 @@
 import app from 'flarum/forum/app';
-import Component from 'flarum/common/Component';
+import Component, { type ComponentAttrs } from 'flarum/common/Component';
 import Button from 'flarum/common/components/Button';
 
+import { extract } from '../../common/text';
 import { command } from '../store';
+import type { GarrisonServerRow } from '../types';
+
+interface ServerControlsAttrs extends ComponentAttrs {
+  server: GarrisonServerRow;
+}
+
+type Verb = 'server.start' | 'server.restart' | 'server.stop';
 
 /**
  * Start / stop / restart for one server.
@@ -20,12 +28,9 @@ import { command } from '../store';
  *    flipping the row to "Running" on click would be a guess — and would look
  *    exactly like success on a host that is asleep.
  */
-export default class ServerControls extends Component {
-  oninit(vnode) {
-    super.oninit(vnode);
-    this.pending = null;
-    this.failed = null;
-  }
+export default class ServerControls extends Component<ServerControlsAttrs> {
+  pending: Verb | null = null;
+  failed: string | null = null;
 
   view() {
     const server = this.attrs.server;
@@ -48,8 +53,8 @@ export default class ServerControls extends Component {
     );
   }
 
-  button(verb, icon, key, confirm = false) {
-    const label = app.translator.trans(`ernestdefoe-garrison.forum.action.${key}`);
+  button(verb: Verb, icon: string, key: string, confirm = false) {
+    const label = extract(app.translator.trans(`ernestdefoe-garrison.forum.action.${key}`, {}));
 
     return Button.component(
       {
@@ -65,7 +70,7 @@ export default class ServerControls extends Component {
     );
   }
 
-  run(verb, confirm) {
+  run(verb: Verb, confirm: boolean) {
     const server = this.attrs.server;
 
     // 🚨 Stopping a server throws people out of a game. Worth one question —
@@ -92,7 +97,7 @@ export default class ServerControls extends Component {
           m.redraw();
         }, 8000);
       })
-      .catch((e) => {
+      .catch((e: unknown) => {
         this.pending = null;
         this.failed = readError(e);
         m.redraw();
@@ -101,23 +106,9 @@ export default class ServerControls extends Component {
 }
 
 /** Flatten a translator result to a plain string for window.confirm. */
-function extract(value) {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map(extract).join('');
-  if (value && value.children) return extract(value.children);
-  if (value && value.text) return value.text;
-  return '';
-}
+/** The server's own reason when it gave one, else a generic line. */
+function readError(e: unknown): string {
+  const detail = (e as { response?: { errors?: Array<{ detail?: string; code?: string }> } })?.response?.errors?.[0];
 
-/**
- * 🚨 Show the server's OWN reason where there is one. "Something went wrong"
- * for a refusal that said `not_permitted` wastes the reader's evening.
- */
-function readError(e) {
-  const detail = e?.response?.errors?.[0];
-
-  if (detail?.detail) return detail.detail;
-  if (detail?.code) return detail.code;
-
-  return extract(app.translator.trans('ernestdefoe-garrison.forum.action_failed'));
+  return detail?.detail || detail?.code || extract(app.translator.trans('ernestdefoe-garrison.forum.action_failed', {}));
 }

@@ -107,8 +107,7 @@ class Server extends AbstractModel
      * anything joins, and it 500s rather than filtering wrongly — which is the
      * better failure, but only if it never ships. `getTable()` also carries
      * the installation's table prefix, which a hand-written string would not.
-     */
-    /**
+     *
      * @param Builder<$this> $query
      * @return Builder<$this>
      */
@@ -371,8 +370,7 @@ class Server extends AbstractModel
      * a memory rather than a fact. Shown as such: a panel confidently
      * displaying a twenty-minute-old "running" is how an outage goes unnoticed
      * for twenty hours.
-     */
-    /**
+     *
      * 🚨 Carbon::now(), not now(). `now()` is one of Laravel's global helper
      * functions and Flarum does not load them, so an unqualified call resolves
      * against this namespace, finds nothing, and fatals — but only on the code

@@ -1,70 +1,42 @@
+import type Mithril from 'mithril';
+
+import type { GarrisonServerRow } from './types';
+
 /**
- * Where garrison-pro puts its panels on a server's page.
+ * Panels garrison-pro adds to a server's page (backups, settings, players).
  *
- * 🚨 The free package does not import the paid components — it does not
- * CONTAIN them. That is the whole of open core: the boundary is which package
- * you have, not a flag inside one package that decides whether to render.
- * A build that shipped Backups and then hid it would be a licence check with
- * extra steps, and this bundle is MIT, so anybody could delete the check.
- *
- * 🚨 A QUEUE, not a function to call, and for the same reason hosts.tsx uses
- * one: the two bundles are separate files and nothing orders them. Pro may
- * register before this module has ever run. So pro always pushes onto an array
- * that it creates if absent, and whichever side runs second drains it.
+ * 🚨 The free package does not CONTAIN the paid panels; pro registers them
+ * through `registerPanel` (see api.ts), and the server page draws whatever is
+ * registered.
  */
+export interface Panel {
+  key: string;
+  priority?: number;
+  view: (server: GarrisonServerRow) => Mithril.Vnode | null;
+}
 
-/** @typedef {{key: string, priority?: number, view: (server: object) => any}} Panel */
+const panels: Panel[] = [];
 
-/** @type {Panel[]} */
-const panels = [];
-
-function add(panel) {
+/** Registering twice is ignored: a duplicated panel is a confusing bug to trace. */
+export function registerPanel(panel: Panel): void {
   if (!panel || typeof panel.view !== 'function' || !panel.key) return;
-
-  // Registering twice would draw the panel twice. A bundle can be evaluated
-  // more than once in development, and a duplicated Backups panel is a
-  // confusing bug to chase back to its cause.
   if (panels.some((p) => p.key === panel.key)) return;
 
   panels.push(panel);
 }
 
 /**
- * Take everything pro queued, and make later pushes register immediately.
- *
- * Called once from the forum initializer.
+ * 🚨 Keyed: these render among keyed siblings, and one unkeyed vnode there
+ * throws inside Mithril's renderer and blanks the whole block.
  */
-export default function drainPanelQueue() {
-  const queued = globalThis.GarrisonPanelQueue;
-
-  if (Array.isArray(queued)) queued.forEach(add);
-
-  /*
-   * Replaced with an object whose `push` registers directly, so a bundle that
-   * loads after this point still works and still looks like an array to the
-   * code doing the pushing. Same trick as the widget host queues.
-   */
-  globalThis.GarrisonPanelQueue = { push: add };
-}
-
-/**
- * The panels to draw for one server, in order.
- *
- * 🚨 Every panel MUST come back with a key, because ServerPage renders its
- * children as a keyed fragment and Mithril refuses a fragment whose children
- * are part keyed and part not — a `null` counts as unkeyed, and the throw
- * happens inside the renderer, so the whole page body renders as nothing with
- * an error that names Mithril and no file of ours. See ServerPage's own note;
- * it cost an afternoon once already.
- */
-export function panelsFor(server) {
+export function panelsFor(server: GarrisonServerRow): Mithril.Vnode[] {
   return panels
     .slice()
     .sort((a, b) => (a.priority || 0) - (b.priority || 0))
-    .map((p) => {
+    .map((p): Mithril.Vnode | null => {
       const node = p.view(server);
 
-      return node ? { ...node, key: 'pro-' + p.key } : null;
+      return node ? ({ ...node, key: 'pro-' + p.key } as Mithril.Vnode) : null;
     })
-    .filter(Boolean);
+    .filter((node): node is Mithril.Vnode => node !== null);
 }

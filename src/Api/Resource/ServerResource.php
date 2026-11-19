@@ -64,6 +64,9 @@ class ServerResource extends AbstractDatabaseResource
                 ->can('garrison.manage')
                 ->defaultSort('name')
                 ->paginate(100, 500),
+            Endpoint\Show::make()
+                ->authenticated()
+                ->can('manage'),
             Endpoint\Update::make()
                 ->authenticated()
                 ->can('manage'),

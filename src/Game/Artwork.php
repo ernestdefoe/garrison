@@ -203,6 +203,36 @@ class Artwork
      */
     protected function download(string $url, ?string $pinnedAddress = null): ?array
     {
+        $options = $this->requestOptions($url, $pinnedAddress);
+
+        try {
+            $response = $this->http->request('GET', $url, $options);
+
+            if ($response->getStatusCode() !== 200) {
+                return null;
+            }
+
+            $bytes = Utils::copyToString($response->getBody(), self::MAX_BYTES);
+        } catch (GuzzleException|\RuntimeException $e) {
+            $this->log->info('garrison: artwork fetch failed', ['url' => $url, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+
+        if (strlen($bytes) < 100) {
+            return null;
+        }
+
+        $extension = self::imageExtension($bytes);
+
+        return $extension === null ? null : [$bytes, $extension];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function requestOptions(string $url, ?string $pinnedAddress): array
+    {
         $options = [
             RequestOptions::TIMEOUT => 10,
             RequestOptions::CONNECT_TIMEOUT => 5,
@@ -237,27 +267,7 @@ class Artwork
             ];
         }
 
-        try {
-            $response = $this->http->request('GET', $url, $options);
-
-            if ($response->getStatusCode() !== 200) {
-                return null;
-            }
-
-            $bytes = Utils::copyToString($response->getBody(), self::MAX_BYTES);
-        } catch (GuzzleException|\RuntimeException $e) {
-            $this->log->info('garrison: artwork fetch failed', ['url' => $url, 'error' => $e->getMessage()]);
-
-            return null;
-        }
-
-        if (strlen($bytes) < 100) {
-            return null;
-        }
-
-        $extension = self::imageExtension($bytes);
-
-        return $extension === null ? null : [$bytes, $extension];
+        return $options;
     }
 
     /**

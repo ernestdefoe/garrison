@@ -23,12 +23,12 @@
  */
 
 /** host name -> number of live mounts. */
-const mounts = new Map();
+const mounts = new Map<string, number>();
 
 /** Everything except the stock sidebar counts as somebody else placing it. */
 export const SIDEBAR = 'sidebar';
 
-export function claim(host) {
+export function claim(host: string): void {
   mounts.set(host, (mounts.get(host) || 0) + 1);
 
   /*
@@ -43,7 +43,7 @@ export function claim(host) {
   if (host !== SIDEBAR && mounts.get(host) === 1) m.redraw();
 }
 
-export function release(host) {
+export function release(host: string): void {
   const n = (mounts.get(host) || 0) - 1;
 
   if (n > 0) mounts.set(host, n);

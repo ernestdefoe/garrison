@@ -183,23 +183,36 @@ class Ladder
         // fresh — while one being kicked every few minutes does not.
         if ($incident->restarts >= self::FLAP_RESTARTS
             && $incident->started_at->gt(Carbon::now()->subSeconds(self::FLAP_WINDOW_SECONDS * 2))) {
-            $server->needs_attention = true;
-            $server->save();
-
-            $incident->status = 'abandoned';
-            $incident->appendAction(sprintf(
-                'gave up after %d restarts — restarting is not fixing this, a person needs to look',
-                $incident->restarts
-            ));
-            $incident->save();
-
-            // The one alert that must not be missed: automatic recovery has
-            // stopped, and nothing else will happen until somebody acts.
-            $this->alerts->serverIncident($server, 'abandoned', $server->healthSummaryText());
-
-            return 'abandoned incident '.$incident->id;
+            return $this->abandon($server, $incident);
         }
 
+        return $this->restart($server, $incident);
+    }
+
+    /**
+     * Stop trying. The one alert that must not be missed: automatic recovery
+     * has stopped, and nothing else will happen until somebody acts.
+     */
+    protected function abandon(Server $server, Incident $incident): string
+    {
+        $server->needs_attention = true;
+        $server->save();
+
+        $incident->status = 'abandoned';
+        $incident->appendAction(sprintf(
+            'gave up after %d restarts — restarting is not fixing this, a person needs to look',
+            $incident->restarts
+        ));
+        $incident->save();
+
+        $this->alerts->serverIncident($server, 'abandoned', $server->healthSummaryText());
+
+        return 'abandoned incident '.$incident->id;
+    }
+
+    /** Queue a restart as Garrison itself, and write down that it did. */
+    protected function restart(Server $server, Incident $incident): string
+    {
         $this->dispatcher->queueAsSystem($server, 'server.restart', [], 'health');
 
         $incident->restarts = (int) $incident->restarts + 1;

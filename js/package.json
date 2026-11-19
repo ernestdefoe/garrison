@@ -7,7 +7,8 @@
     "build": "webpack --mode production",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "format": "prettier --write src",
-    "format-check": "prettier --check src"
+    "format-check": "prettier --check src",
+    "check-typings": "tsc --noEmit --project tsconfig.json"
   },
   "devDependencies": {
     "@flarum/prettier-config": "^1.0.0",

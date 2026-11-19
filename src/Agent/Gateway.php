@@ -8,6 +8,7 @@ use ErnestDefoe\Garrison\Model\ConsoleLine;
 use ErnestDefoe\Garrison\Model\GarrisonAgent;
 use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Players\Tracker;
+use ErnestDefoe\Garrison\Support\AgentInput;
 use ErnestDefoe\Garrison\Support\Time;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\Repository;
@@ -16,30 +17,15 @@ use Illuminate\Database\ConnectionInterface;
 /**
  * The forum half of the agent link.
  *
- * 🚨 THE TRANSPORT DECISION, and everything about installing Garrison follows
- * from it.
+ * 🚨 The agent LONG-POLLS over ordinary HTTPS: it asks for work, and the forum
+ * holds the request up to POLL_SECONDS and answers the moment something is
+ * queued. A separate gateway daemon would stream faster, but then Garrison
+ * could not be installed with `composer require` or run on shared hosting.
+ * The agent still dials OUT, so a game host needs no inbound port.
  *
- * The agent holds a long-lived connection, which PHP cannot do — a request
- * handler is not a daemon. The tempting answer is to ship a small Go gateway
- * that runs on the forum host alongside Flarum and holds the sockets. It would
- * be technically nicer and it is the wrong trade: it means Garrison cannot be
- * installed by `composer require`, it will not run on shared hosting at all,
- * and every support thread starts with "is the gateway running?".
- *
- * So the agent LONG-POLLS over ordinary HTTPS instead. It asks for work, the
- * forum holds the request open for a few seconds, and answers the moment
- * something is queued. Measured on the dev host: `max_execution_time=0` under
- * FPM and `fastcgi_read_timeout 900`, so holding a request for 25 seconds is
- * comfortable. A host that cuts requests shorter makes the poll fail, and the
- * agent retries with a back-off (see the README's Installing section).
- *
- * What this keeps: the agent still dials OUT, so a game host needs no inbound
- * port. What it costs: console output is near-real-time rather than instant,
- * and each connected agent occupies one PHP worker for its poll window. The
- * README's Installing section tells operators to size `pm.max_children` for
- * that.
- * A gateway can be added later as an OPTIONAL upgrade for people who want
- * sub-second streaming; it must never be the only way in.
+ * The cost is one PHP worker per connected agent for its poll window; the
+ * README's Installing section tells operators to size `pm.max_children` (and
+ * their request timeouts) for it.
  */
 class Gateway
 {
@@ -196,231 +182,40 @@ class Gateway
     }
 
     /**
-     * Fold a status report into the cached server row.
+     * Fold a status report into the cached server row, then reconcile who is
+     * playing.
      *
-     * 🚨 Keyed on (agent_id, ref) and NOT on anything the agent chose
-     * freely. An agent cannot introduce a server under another agent's
-     * id, and it cannot rename its way into a row that is not its own.
+     * 🚨 Keyed on (agent_id, ref) and NOT on anything the agent chose freely:
+     * an agent cannot introduce a server under another agent's id, or rename
+     * its way into a row that is not its own.
+     *
+     * 🚨 Sessions are reconciled AFTER the save, so a session never points at
+     * a server whose state the forum has not recorded, and under the agent's
+     * lock, so two overlapping polls cannot both open a session for one new
+     * player. The poll that loses skips it; the next report reconciles.
      */
     public function recordStatus(GarrisonAgent $agent, array $report): void
     {
-        $ref = (string) self::clip($report['server'] ?? '', 128);
+        $ref = (string) AgentInput::clip($report['server'] ?? '', 128);
 
         if ($ref === '') {
             return;
         }
 
-        /**
-         * 🚨 Looked up and assigned field by field, never firstOrNew() with an
-         * array. Flarum's AbstractModel guards mass assignment, so the array
-         * form throws MassAssignmentException — but the better reason is that
-         * this data comes from a REMOTE agent. Assigning explicitly means the
-         * set of columns an agent can influence is visible in this method and
-         * cannot widen by someone adding a field to the payload later.
-         */
-        $server = Server::query()
-            ->where('agent_id', $agent->id)
-            ->where('ref', $ref)
-            ->first();
+        $server = Server::query()->where('agent_id', $agent->id)->where('ref', $ref)->first();
 
         if ($server === null) {
             $server = new Server();
             $server->agent_id = $agent->id;
             $server->ref = $ref;
-            $server->name = (string) (self::clip($report['name'] ?? null, 255) ?? $ref);
+            $server->name = AgentInput::clip($report['name'] ?? null, 255) ?? $ref;
             $server->created_at = Carbon::now();
         }
 
-        $server->driver = self::clip($report['driver'] ?? null, 32) ?? $server->driver ?? 'unknown';
-
-        // The agent knows what game it is running because its own config says
-        // so. The forum never guesses from an image name — a guess that is
-        // wrong once is worse than an honest "unknown".
-        if (! empty($report['game'])) {
-            $server->game = self::clip($report['game'], 64);
-        }
-        $server->state = self::clip($report['state'] ?? null, 32) ?? 'unknown';
-        $server->state_detail = self::clip($report['detail'] ?? null, 255);
-        $server->pid = isset($report['pid']) ? (int) $report['pid'] : null;
-
-        /**
-         * 🚨 Guarded at the boundary as well as at the source. Go's zero time
-         * marshals as "0001-01-01T00:00:00Z", which is non-empty and parses
-         * cleanly — the status page cheerfully showed "Started Dec 31, 0000".
-         * The agent no longer sends it, and this refuses it anyway: data from
-         * a remote process is checked here, not trusted to have been checked
-         * over there.
-         */
-        $server->running_since = Time::fromAgent($report['since'] ?? null);
-
-        if (isset($report['stats']) && is_array($report['stats'])) {
-            $stats = $report['stats'];
-            $server->cpu_percent = isset($stats['cpuPercent']) ? (float) $stats['cpuPercent'] : null;
-            $server->memory_bytes = isset($stats['memoryBytes']) ? (int) $stats['memoryBytes'] : null;
-            $server->memory_limit = ! empty($stats['memoryLimit']) ? (int) $stats['memoryLimit'] : null;
-            // Kept because it is the difference between a number the forum can
-            // present as exact and one it should label approximate: cgroup2
-            // and docker are the kernel's own accounting, ps is an estimate.
-            $server->stats_source = self::clip($stats['source'] ?? null, 16);
-        }
-
-        /**
-         * 🚨 Stored as the agent reported it, and NOT interpreted here.
-         * Deciding what to do about it is the ladder's job, on a schedule,
-         * with the history in front of it — a poll handler that also restarts
-         * servers would act on one reading, which is the single worst thing
-         * this feature could do.
-         */
-        if (isset($report['health']) && is_array($report['health'])) {
-            $health = $report['health'];
-            $server->health_state = self::clip($health['state'] ?? null, 16) ?? 'unknown';
-            $server->health_summary = self::clip($health['summary'] ?? null, 255);
-
-            /*
-             * Protocol 2: the summary as an ID and params, so it can be
-             * translated. Absent from an older agent, and then both are
-             * cleared — a stale ID from before a downgrade must not outlive
-             * the English it described.
-             */
-            $summaryId = $health['summaryId'] ?? null;
-            $summaryParams = $health['summaryParams'] ?? null;
-            $server->health_summary_id = is_string($summaryId) && preg_match('/^[a-z0-9_]{1,64}$/', $summaryId)
-                ? $summaryId
-                : null;
-            $server->health_summary_params = $server->health_summary_id !== null && is_array($summaryParams) && $summaryParams !== []
-                ? json_encode($summaryParams)
-                : null;
-            $server->health_checks = isset($health['results'])
-                ? json_encode($health['results'])
-                : null;
-        }
-
-        /**
-         * 🚨 Validated here, not trusted. The agent generates these ids and
-         * refuses anything that does not match the pattern it generates — but
-         * this row is what the forum will later hand BACK as the id to restore
-         * or delete, so the forum checks the shape too.
-         *
-         * Not because the agent's check is doubted: because the two checks
-         * fail differently. A malformed id that gets stored here becomes a
-         * button in somebody's browser that can only ever error, and the
-         * operator reading "restore failed" has no way to tell a broken
-         * archive from a broken panel. Refusing it at the door means the
-         * button is never drawn.
-         *
-         * `is_array` on the whole field first: a report without backups (every
-         * server that has none configured, which is most of them) must not
-         * overwrite anything, and `[]` is a real answer meaning "none left"
-         * that MUST overwrite — somebody just deleted the last one.
-         */
-        if (isset($report['backups']) && is_array($report['backups'])) {
-            $server->backups = json_encode($this->validBackups($report['backups']));
-        }
-
-        /**
-         * 🚨 An ABSENT `offsite` clears the flags; it does not leave them
-         * standing.
-         *
-         * An operator who removes the bucket keys from the agent's config has
-         * turned off-site copies OFF, and the panel must stop claiming
-         * otherwise. Treating absence as "no news" would leave a server showing
-         * "copies are going to b2" months after they stopped — the most
-         * dangerous kind of stale, because it is a reassurance.
-         */
-        $offsite = $report['offsite'] ?? null;
-
-        if (is_array($offsite) && ! empty($offsite['configured'])) {
-            $server->offsite_configured = true;
-            $server->offsite_bucket = self::clip($offsite['bucket'] ?? null, 255);
-            $server->offsite_last_ok = ! empty($offsite['lastOk']);
-            $server->offsite_last_error = empty($offsite['lastError']) ? null : (string) $offsite['lastError'];
-
-            $server->offsite_last_at = Time::fromAgent($offsite['lastAt'] ?? null);
-        } else {
-            $server->offsite_configured = false;
-            $server->offsite_bucket = null;
-            $server->offsite_last_at = null;
-            $server->offsite_last_ok = false;
-            $server->offsite_last_error = null;
-        }
-
-        /**
-         * 🚨 Who is playing, and the difference between "nobody" and "this
-         * server does not say".
-         *
-         * They look identical in an empty list and mean opposite things on a
-         * panel: one is an empty game, the other is a feature nobody turned on.
-         * Showing "0 players" for the second is a quiet lie that makes an
-         * operator think their server is dead.
-         */
-        $known = ! empty($report['playersKnown']);
-        $online = $known ? array_values((array) ($report['players'] ?? [])) : null;
-
-        $server->players_known = $known;
-        $server->players_online_names = $known ? json_encode($online) : null;
-
-        // Whether linking can be offered here. Absent from an agent too old
-        // to report it, which is stored as null rather than guessed.
-        $server->players_can_verify = $known && array_key_exists('canVerify', $report)
-            ? (bool) $report['canVerify']
-            : null;
-
-        $server->last_status_at = Carbon::now();
-        $server->updated_at = Carbon::now();
+        $online = StatusReport::apply($server, $report);
         $server->save();
 
-        /*
-         * 🚨 Sessions are reconciled AFTER the save, and outside it.
-         *
-         * The tracker writes its own rows, and doing that before the server
-         * row is saved would leave a session pointing at a server whose state
-         * the forum has not yet recorded — the two would disagree for the
-         * length of one request, which is exactly long enough for a page load
-         * to catch it.
-         *
-         * 🚨 And under the agent's lock. Two overlapping polls for one agent would
-         * otherwise both see a player as new and open two sessions for them.
-         * The poll that loses simply skips this; the next report reconciles.
-         */
         $this->exclusively($agent, 'players', fn () => $this->tracker->sync($server, $online));
-    }
-
-    /**
-     * 🚨 The same pattern the agent generates, repeated on this side.
-     *
-     * Kept in step with internal/backup/backup.go by intent rather than by
-     * machinery — there is no way for PHP to import a Go constant. The pattern
-     * is deliberately strict: it is what stands between a backup id and an
-     * arbitrary path, on both halves of this product.
-     */
-    protected const BACKUP_ID = '/^[a-z0-9][a-z0-9_-]{0,63}-\d{8}-\d{6}-[a-z0-9]{4}(-safety)?\.tar\.gz$/';
-
-    /**
-     * @param array<int, mixed> $reported
-     * @return array<int, array{id: string, size: int, at: string, safety: bool}>
-     */
-    protected function validBackups(array $reported): array
-    {
-        $out = [];
-
-        foreach ($reported as $b) {
-            if (! is_array($b) || ! isset($b['id']) || ! is_string($b['id'])) {
-                continue;
-            }
-
-            if (! preg_match(self::BACKUP_ID, $b['id'])) {
-                continue;
-            }
-
-            $out[] = [
-                'id' => $b['id'],
-                'size' => (int) ($b['size'] ?? 0),
-                'at' => (string) ($b['at'] ?? ''),
-                'safety' => ! empty($b['safety']),
-            ];
-        }
-
-        return $out;
     }
 
     /**
@@ -510,7 +305,7 @@ class Gateway
 
             $rows[] = [
                 'agent_id' => $agent->id,
-                'server_ref' => (string) self::clip($line['server'], 128),
+                'server_ref' => (string) AgentInput::clip($line['server'], 128),
                 'at' => $at,
                 // 🚨 Truncated, not rejected. A single enormous line — a stack
                 // trace, a base64 blob a mod decided to log — must not fail the
@@ -552,9 +347,9 @@ class Gateway
         $agent->last_seen_at = Carbon::now();
 
         if ($info !== []) {
-            $agent->version = self::clip($info['version'] ?? null, 64) ?? $agent->version;
-            $agent->os = self::clip($info['os'] ?? null, 32) ?? $agent->os;
-            $agent->arch = self::clip($info['arch'] ?? null, 32) ?? $agent->arch;
+            $agent->version = AgentInput::clip($info['version'] ?? null, 64) ?? $agent->version;
+            $agent->os = AgentInput::clip($info['os'] ?? null, 32) ?? $agent->os;
+            $agent->arch = AgentInput::clip($info['arch'] ?? null, 32) ?? $agent->arch;
 
             if (isset($info['drivers']) && is_array($info['drivers'])) {
                 $agent->drivers = json_encode(array_values($info['drivers']));
@@ -563,24 +358,5 @@ class Gateway
 
         $agent->updated_at = Carbon::now();
         $agent->save();
-    }
-
-    /**
-     * 🚨 An agent's string, cut to the width of the column it goes into.
-     *
-     * The agent is a remote process and may send anything. MySQL in strict
-     * mode and PostgreSQL REJECT an over-long value rather than truncating it,
-     * so one long state detail would fail that agent's every poll with a 500,
-     * and it would never receive a command again. Non-strings become null.
-     */
-    private static function clip(mixed $value, int $max): ?string
-    {
-        if (! is_string($value) && ! is_int($value) && ! is_float($value)) {
-            return null;
-        }
-
-        $value = trim((string) $value);
-
-        return $value === '' ? null : mb_substr($value, 0, $max);
     }
 }

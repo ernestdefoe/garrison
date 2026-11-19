@@ -2,6 +2,7 @@
 
 namespace ErnestDefoe\Garrison\Tests;
 
+use ErnestDefoe\Garrison\Agent\StatusReport;
 use ErnestDefoe\Garrison\Model\Server;
 use PHPUnit\Framework\TestCase;
 
@@ -51,10 +52,14 @@ class BroadcastServersCannotLinkTest extends TestCase
     }
 
     /** And the agent's answer is stored, or the method above only ever sees null. */
-    public function testTheGatewayStoresTheAgentsAnswer(): void
+    public function testTheAgentsAnswerIsStored(): void
     {
-        $source = (string) file_get_contents(__DIR__.'/../src/Agent/Gateway.php');
+        $server = new Server();
 
-        $this->assertMatchesRegularExpression("/players_can_verify\\s*=.*\\n.*report\\['canVerify'\\]/", $source);
+        StatusReport::apply($server, ['server' => 'mc', 'playersKnown' => true, 'players' => ['alice'], 'canVerify' => false]);
+        $this->assertFalse($server->players_can_verify);
+
+        StatusReport::apply($server, ['server' => 'mc', 'playersKnown' => true, 'players' => []]);
+        $this->assertNull($server->players_can_verify, 'An agent too old to say');
     }
 }

@@ -1,4 +1,5 @@
 import app from 'flarum/forum/app';
+import type Mithril from 'mithril';
 
 /**
  * 🚨 BINARY UNITS, because that is what every one of these sources reports.
@@ -14,7 +15,7 @@ import app from 'flarum/forum/app';
  * one of them and the two surfaces start quietly disagreeing about the size of
  * the same thing.
  */
-export function bytes(n) {
+export function bytes(n: number): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let i = 0;
 
@@ -23,7 +24,7 @@ export function bytes(n) {
     i++;
   }
 
-  return (i === 0 ? n : n.toFixed(n >= 10 ? 0 : 1)) + ' ' + units[i];
+  return (i === 0 ? String(n) : n.toFixed(n >= 10 ? 0 : 1)) + ' ' + units[i];
 }
 
 /**
@@ -38,7 +39,7 @@ export function bytes(n) {
  * and "m" are English abbreviations — they read as nothing in most languages,
  * and this string appears next to somebody's name on their own profile.
  */
-export function duration(seconds) {
+export function duration(seconds: number): Mithril.Children {
   const total = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -68,8 +69,8 @@ export function duration(seconds) {
  */
 const STATES = ['running', 'stopped', 'starting', 'stopping', 'crashed', 'unknown'];
 
-export function stateLabel(state) {
-  return app.translator.trans(`ernestdefoe-garrison.forum.state.${STATES.includes(state) ? state : 'unknown'}`);
+export function stateLabel(state: string | null): Mithril.Children {
+  return app.translator.trans(`ernestdefoe-garrison.forum.state.${state && STATES.includes(state) ? state : 'unknown'}`, {});
 }
 
 /**
@@ -77,10 +78,11 @@ export function stateLabel(state) {
  * from data (a game id, a driver name) where a miss must render NOTHING rather
  * than the key. Flarum's translator hands back the id itself on a miss.
  */
-export function transOrNull(key, params) {
-  const out = app.translator.trans(key, params);
+export function transOrNull(key: string, params: Record<string, unknown> = {}): Mithril.Children | null {
+  // A missing key comes back as the key itself (a string), a found one as vnodes.
+  const out: unknown = app.translator.trans(key, params);
 
-  return out === key ? null : out;
+  return out === key ? null : (out as Mithril.Children);
 }
 
 /**
@@ -88,7 +90,7 @@ export function transOrNull(key, params) {
  * locale; an id the locale does not know (a future driver) is shown as the
  * identifier it is, never as a translation key.
  */
-export function driverLabel(driver) {
+export function driverLabel(driver: string | null): Mithril.Children | null {
   if (!driver) return null;
 
   return transOrNull(`ernestdefoe-garrison.forum.driver.${driver}`) || driver;

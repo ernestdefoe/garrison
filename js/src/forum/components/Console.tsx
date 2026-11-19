@@ -1,9 +1,31 @@
 import app from 'flarum/forum/app';
-import Component from 'flarum/common/Component';
+import Component, { type ComponentAttrs } from 'flarum/common/Component';
 import Button from 'flarum/common/components/Button';
 import LoadingIndicator from 'flarum/common/components/LoadingIndicator';
+import type Mithril from 'mithril';
 
+import { extract } from '../../common/text';
 import { command } from '../store';
+import type { GarrisonServerRow } from '../types';
+
+interface ConsoleAttrs extends ComponentAttrs {
+  server: GarrisonServerRow;
+  /** The per-server page's taller console: a CSS modifier, not an inline height, so phones can still restyle it. */
+  tall?: boolean;
+}
+
+interface ConsoleLine {
+  id: number;
+  at: string;
+  text: string;
+  stderr: boolean;
+}
+
+/** Lines kept in the browser: a console open for an hour must not grow without bound. */
+const KEEP_LINES = 2000;
+const POLL_MS = 5000;
+
+const tr = (key: string) => app.translator.trans('ernestdefoe-garrison.forum.' + key, {});
 
 /**
  * A server's console.
@@ -13,140 +35,118 @@ import { command } from '../store';
  * long as the tab exists — on a forum that is per visitor, which is how a
  * panel becomes the busiest thing on the site.
  */
-export default class Console extends Component {
-  oninit(vnode) {
-    super.oninit(vnode);
+export default class Console extends Component<ConsoleAttrs> {
+  lines: ConsoleLine[] = [];
+  loading = true;
+  canSend = false;
+  sending = false;
+  draft = '';
+  since = 0;
+  timer: ReturnType<typeof setInterval> | null = null;
+  pinned = true;
+  scroller: HTMLElement | null = null;
 
-    this.lines = [];
-    this.loading = true;
-    this.canSend = false;
-    this.sending = false;
-    this.draft = '';
-    this.since = 0;
-    this.timer = null;
-    this.pinned = true;
-  }
-
-  oncreate(vnode) {
+  oncreate(vnode: Mithril.VnodeDOM<ConsoleAttrs, this>) {
     super.oncreate(vnode);
 
-    this.scroller = vnode.dom.querySelector('.GarrisonConsole-out');
+    this.scroller = vnode.dom.querySelector<HTMLElement>('.GarrisonConsole-out');
     this.poll();
-    // A background tab is not reading the console, so it does not ask; the
-    // next tick after it is shown catches up from `since`.
+    // A background tab is not reading, so it does not ask; the next tick after
+    // it is shown catches up from `since`.
     this.timer = setInterval(() => {
       if (!document.hidden) this.poll();
-    }, 5000);
+    }, POLL_MS);
   }
 
-  onremove(vnode) {
+  onremove(vnode: Mithril.VnodeDOM<ConsoleAttrs, this>) {
     super.onremove(vnode);
     if (this.timer) clearInterval(this.timer);
   }
 
+  /** 🚨 Auto-scroll only when the reader is already at the bottom: somebody scrolled up is reading. */
   onupdate() {
-    /*
-     * 🚨 Only auto-scroll when the reader is already at the bottom.
-     *
-     * Somebody scrolled up is reading something. Yanking them back down every
-     * five seconds because new output arrived makes a busy console impossible
-     * to read — which is precisely when they most need to read it.
-     */
     if (this.pinned && this.scroller) {
       this.scroller.scrollTop = this.scroller.scrollHeight;
     }
   }
 
-  poll() {
-    const url = app.forum.attribute('apiUrl') + '/garrison/servers/' + this.attrs.server.id + '/console' + (this.since ? '?since=' + this.since : '');
+  poll(): Promise<void> {
+    const url =
+      app.forum.attribute<string>('apiUrl') + `/garrison/servers/${this.attrs.server.id}/console` + (this.since ? `?since=${this.since}` : '');
 
     return app
-      .request({ method: 'GET', url })
+      .request<{ lines?: ConsoleLine[]; canSend?: boolean }>({ method: 'GET', url })
       .then((res) => {
-        this.loading = false;
         this.canSend = !!res.canSend;
 
         if (res.lines && res.lines.length) {
-          this.lines = this.lines.concat(res.lines);
+          this.lines = this.lines.concat(res.lines).slice(-KEEP_LINES);
           this.since = res.lines[res.lines.length - 1].id;
-
-          // Bounded in the browser too: a console open for an hour on a chatty
-          // server would otherwise grow until the tab is unusable.
-          if (this.lines.length > 2000) {
-            this.lines = this.lines.slice(-2000);
-          }
         }
-
-        m.redraw();
       })
       .catch(() => {
+        // app.request already showed the error; the console keeps what it has.
+      })
+      .finally(() => {
         this.loading = false;
         m.redraw();
       });
   }
 
   view() {
-    /*
-     * 🚨 A MODIFIER, not an inline height.
-     *
-     * The per-server page wants a taller console than the card does. Setting
-     * `style={{height}}` here would win against every stylesheet — including
-     * the phone-width rule that stops the console eating a whole screen — and
-     * a component that cannot be restyled from CSS is one that will look wrong
-     * on the first surface nobody thought of.
-     */
-    const tall = this.attrs.tall ? ' GarrisonConsole--tall' : '';
-
     return (
-      <div className={'GarrisonConsole' + tall}>
+      <div className={'GarrisonConsole' + (this.attrs.tall ? ' GarrisonConsole--tall' : '')}>
         <div
           className="GarrisonConsole-out"
-          onscroll={(e) => {
-            const el = e.target;
+          onscroll={(e: Event) => {
+            const el = e.target as HTMLElement;
             this.pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
           }}
         >
-          {this.loading ? (
-            <LoadingIndicator display="inline" size="small" />
-          ) : this.lines.length === 0 ? (
-            <p className="GarrisonConsole-empty">{app.translator.trans('ernestdefoe-garrison.forum.console_empty')}</p>
-          ) : (
-            this.lines.map((l) => (
-              <div className={'GarrisonConsole-line' + (l.stderr ? ' is-stderr' : '')} key={l.id}>
-                {l.text}
-              </div>
-            ))
-          )}
+          {this.output()}
         </div>
-
-        {this.canSend ? (
-          <form
-            className="GarrisonConsole-send"
-            onsubmit={(e) => {
-              e.preventDefault();
-              this.send();
-            }}
-          >
-            <input
-              className="FormControl"
-              placeholder={app.translator.trans('ernestdefoe-garrison.forum.console_placeholder')}
-              value={this.draft}
-              disabled={this.sending}
-              oninput={(e) => {
-                this.draft = e.target.value;
-              }}
-            />
-            {Button.component(
-              { className: 'Button', type: 'submit', loading: this.sending, disabled: !this.draft },
-              app.translator.trans('ernestdefoe-garrison.forum.console_send')
-            )}
-          </form>
-        ) : null}
+        {this.canSend ? this.form() : null}
       </div>
     );
   }
 
-  send() {
+  output(): Mithril.Children {
+    if (this.loading) return <LoadingIndicator display="inline" size="small" />;
+    if (this.lines.length === 0) return <p className="GarrisonConsole-empty">{tr('console_empty')}</p>;
+
+    return this.lines.map((l) => (
+      <div className={'GarrisonConsole-line' + (l.stderr ? ' is-stderr' : '')} key={l.id}>
+        {l.text}
+      </div>
+    ));
+  }
+
+  form() {
+    return (
+      <form
+        className="GarrisonConsole-send"
+        onsubmit={(e: SubmitEvent) => {
+          e.preventDefault();
+          this.send();
+        }}
+      >
+        <input
+          className="FormControl"
+          placeholder={extract(tr('console_placeholder'))}
+          value={this.draft}
+          disabled={this.sending}
+          oninput={(e: InputEvent) => {
+            this.draft = (e.target as HTMLInputElement).value;
+          }}
+        />
+        <Button className="Button" type="submit" loading={this.sending} disabled={!this.draft}>
+          {tr('console_send')}
+        </Button>
+      </form>
+    );
+  }
+
+  send(): void {
     const line = this.draft.trim();
 
     if (!line) return;

@@ -1,5 +1,6 @@
 import app from 'flarum/forum/app';
-import Component from 'flarum/common/Component';
+import Component, { type ComponentAttrs } from 'flarum/common/Component';
+import type Mithril from 'mithril';
 import LoadingIndicator from 'flarum/common/components/LoadingIndicator';
 import humanTime from 'flarum/common/helpers/humanTime';
 
@@ -7,6 +8,11 @@ import { stateLabel } from '../format';
 import { serverMark } from '../marks';
 import { claim, release, SIDEBAR } from '../placement';
 import { all, isLoaded, lastError, subscribe } from '../store';
+import type { GarrisonServerRow } from '../types';
+
+interface ServerListAttrs extends ComponentAttrs {
+  host?: string;
+}
 
 /**
  * The list of servers, rendered identically wherever it is mounted.
@@ -17,10 +23,12 @@ import { all, isLoaded, lastError, subscribe } from '../store';
  * Put host-specific behaviour in here and it has to be written four times and
  * will drift three ways.
  */
-export default class ServerList extends Component {
-  oninit(vnode) {
+export default class ServerList extends Component<ServerListAttrs> {
+  unsubscribe: (() => void) | null = null;
+  host: string = SIDEBAR;
+
+  oninit(vnode: Mithril.Vnode<ServerListAttrs, this>) {
     super.oninit(vnode);
-    this.unsubscribe = null;
 
     /*
      * 🚨 Read ONCE and kept, rather than read from attrs at teardown. A host
@@ -31,13 +39,13 @@ export default class ServerList extends Component {
     this.host = this.attrs.host || SIDEBAR;
   }
 
-  oncreate(vnode) {
+  oncreate(vnode: Mithril.VnodeDOM<ServerListAttrs, this>) {
     super.oncreate(vnode);
     this.unsubscribe = subscribe(() => {});
     claim(this.host);
   }
 
-  onremove(vnode) {
+  onremove(vnode: Mithril.VnodeDOM<ServerListAttrs, this>) {
     super.onremove(vnode);
     // Leaving the page must stop the polling, or a forum tab open overnight
     // keeps asking for ever.
@@ -71,7 +79,7 @@ export default class ServerList extends Component {
     );
   }
 
-  row(s) {
+  row(s: GarrisonServerRow) {
     // 🚨 Stale is its own signal, not a state. "Running, last heard from 40
     // minutes ago" is a completely different fact from "running", and the
     // whole product exists because the first one looked like the second for
@@ -92,7 +100,7 @@ export default class ServerList extends Component {
      */
     return (
       <li className={'GarrisonServer' + (stale ? ' GarrisonServer--stale' : '')} key={s.id}>
-        <a className="GarrisonServer-link" href={app.route('garrison.server', { id: s.id })} config={m.route.link} title={s.name}>
+        <a className="GarrisonServer-link" href={app.route('garrison.server', { id: String(s.id) })} config={m.route.link} title={s.name}>
           {/*
             🚨 The dot, the mark and the name are ONE group that never breaks
             up. Left to wrap freely they took three lines in a narrow fof panel
@@ -111,7 +119,7 @@ export default class ServerList extends Component {
     );
   }
 
-  detail(s, stale) {
+  detail(s: GarrisonServerRow, stale: boolean): Mithril.Children {
     /*
      * 🚨 The SHORT form here, and the long one only on the page.
      *

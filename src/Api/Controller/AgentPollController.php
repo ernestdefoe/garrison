@@ -4,6 +4,9 @@ namespace ErnestDefoe\Garrison\Api\Controller;
 
 use ErnestDefoe\Garrison\Agent\Gateway;
 use ErnestDefoe\Garrison\Agent\TokenGuard;
+use ErnestDefoe\Garrison\Model\Command;
+use ErnestDefoe\Garrison\Model\GarrisonAgent;
+use ErnestDefoe\Garrison\Support\AgentInput;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -31,17 +34,43 @@ class AgentPollController implements RequestHandlerInterface
         $agent = $this->guard->authenticate($request);
 
         if ($agent === null) {
-            // 🚨 No detail. "Unknown agent" and "wrong secret" must look
-            // identical, or the response is an oracle for which agent ids
-            // exist.
+            // 🚨 No detail: "unknown agent" and "wrong secret" must look the
+            // same, or the response says which agent ids exist.
             return new JsonResponse(['error' => 'unauthorised'], 401);
         }
 
-        $body = (array) ($request->getParsedBody() ?? []);
+        $this->ingest($agent, (array) ($request->getParsedBody() ?? []));
 
-        // The poll carries the agent's own report, so a healthy agent needs no
-        // second request to stay current: one round trip is liveness, status
-        // and stats together.
+        // Only now hold the connection, so a restart is recorded even if a
+        // proxy cuts the poll window short.
+        $commands = $this->gateway->awaitCommands($agent);
+
+        return new JsonResponse([
+            'commands' => array_map(static fn (Command $c) => [
+                'id' => $c->id,
+                'verb' => $c->verb,
+                'server' => $c->server_ref,
+                // 🚨 (object): PHP encodes an empty array as `[]`, and the
+                // agent unmarshals params into a struct, which fails on a JSON
+                // array. Every parameterless command came back bad_request.
+                'params' => (object) $c->paramsArray(),
+            ], $commands),
+            'pollSeconds' => Gateway::POLL_SECONDS,
+        ]);
+    }
+
+    /**
+     * The poll carries the agent's own report, so one round trip is liveness,
+     * status, console output, events and command results together.
+     *
+     * `events` is how an install running long after its command was answered
+     * says "downloading", "failed: …" or "installed". Until 1.2.2 nothing read
+     * it, so a failed install looked exactly like a successful one.
+     *
+     * @param array<string, mixed> $body
+     */
+    protected function ingest(GarrisonAgent $agent, array $body): void
+    {
         $this->gateway->touch($agent, (array) ($body['info'] ?? []));
 
         foreach ((array) ($body['servers'] ?? []) as $report) {
@@ -51,63 +80,19 @@ class AgentPollController implements RequestHandlerInterface
         }
 
         $this->gateway->recordConsole($agent, (array) ($body['console'] ?? []));
-
-        /*
-         * 🚨 `events`, which the forum ignored entirely until 1.2.2.
-         *
-         * The agent has always shipped an event stream alongside the console —
-         * it is how anything that is not a log line reports itself. Nothing
-         * here read it, so every event was posted, accepted with a 200 and
-         * thrown away.
-         *
-         * What that hid: provisioning. An install runs in a goroutine long
-         * after its command has been answered, and every word it has to say —
-         * "downloading", "install failed: …", "installed, but this agent
-         * cannot persist new servers" — goes through that stream. So a failed
-         * install looked exactly like a successful one: the command said
-         * `started: true`, and then silence for ever. Found by installing a
-         * game and watching nothing happen.
-         */
         $this->gateway->recordEvents($agent, (array) ($body['events'] ?? []));
 
         foreach ((array) ($body['results'] ?? []) as $result) {
-            if (! is_array($result) || ! isset($result['id'])) {
-                continue;
+            if (is_array($result) && isset($result['id'])) {
+                $this->gateway->recordResult(
+                    $agent,
+                    (int) $result['id'],
+                    (bool) ($result['ok'] ?? false),
+                    is_array($result['data'] ?? null) ? $result['data'] : null,
+                    AgentInput::clip($result['errorCode'] ?? null, 64),
+                    AgentInput::clip($result['errorMessage'] ?? null, 4000)
+                );
             }
-
-            $this->gateway->recordResult(
-                $agent,
-                (int) $result['id'],
-                (bool) ($result['ok'] ?? false),
-                isset($result['data']) && is_array($result['data']) ? $result['data'] : null,
-                $result['errorCode'] ?? null,
-                $result['errorMessage'] ?? null
-            );
         }
-
-        // Only now hold the connection. Reporting first means a restart is
-        // recorded even if the poll window is cut short by a proxy.
-        $commands = $this->gateway->awaitCommands($agent);
-
-        return new JsonResponse([
-            'commands' => array_map(static fn ($c) => [
-                'id' => $c->id,
-                'verb' => $c->verb,
-                'server' => $c->server_ref,
-
-                /*
-                 * 🚨 (object) is load-bearing. PHP encodes an empty array as
-                 * `[]`, and the agent unmarshals params into a STRUCT — which
-                 * fails on a JSON array, so every command with no parameters
-                 * came back `bad_request`. Found by running it: `server.stop`
-                 * with no explicit grace failed while `server.start`, which
-                 * reads no params, succeeded. A typed client and an untyped
-                 * encoder disagree exactly here, and only ever on the empty
-                 * case, which is the one nobody writes a test for.
-                 */
-                'params' => (object) $c->paramsArray(),
-            ], $commands),
-            'pollSeconds' => Gateway::POLL_SECONDS,
-        ]);
     }
 }

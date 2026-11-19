@@ -1,53 +1,47 @@
+import type Mithril from 'mithril';
+
 /**
- * Where garrison-pro adds to the admin panel.
+ * Where garrison-pro adds to the admin panel, through `registerAdminSlot`
+ * (imported as `ext:ernestdefoe/garrison/admin/slots`). The free package does
+ * not contain the paid components.
  *
- * 🚨 The same queue as the forum's panels.ts, and for the same two reasons:
- * the free package must not CONTAIN the paid components (that is what makes
- * this open core rather than a licence check in MIT code), and nothing orders
- * the two bundles, so pro pushes and whichever side runs second drains.
- *
- * Three slots, because pro puts things in three genuinely different places:
- *
- *   page   — a whole section of the panel, level with garrison's own.
- *   host   — per paired host, where provisioning belongs: an install writes to
- *            ONE machine's disk and lands in ONE machine's config.
- *   server — per server, where scheduled work belongs.
+ *   page   — a whole section, level with Garrison's own.
+ *   host   — per paired host (provisioning: an install lands on ONE machine).
+ *   server — per server (scheduled work).
  */
+export type SlotName = 'page' | 'host' | 'server';
 
-const slots = { page: [], host: [], server: [] };
+export interface AdminSlot {
+  key: string;
+  slot: SlotName;
+  priority?: number;
+  view: (attrs: Record<string, unknown>) => Mithril.Vnode | null;
+}
 
-function add(entry) {
+const slots: Record<SlotName, AdminSlot[]> = { page: [], host: [], server: [] };
+
+export function registerAdminSlot(entry: AdminSlot): void {
   if (!entry || !entry.key || typeof entry.view !== 'function') return;
-  if (!slots[entry.slot]) return;
-  if (slots[entry.slot].some((e) => e.key === entry.key)) return;
 
-  slots[entry.slot].push(entry);
-}
+  const list = slots[entry.slot];
 
-export default function drainAdminQueue() {
-  const queued = globalThis.GarrisonAdminQueue;
+  if (!list || list.some((e) => e.key === entry.key)) return;
 
-  if (Array.isArray(queued)) queued.forEach(add);
-
-  globalThis.GarrisonAdminQueue = { push: add };
+  list.push(entry);
 }
 
 /**
- * Render one slot.
- *
- * 🚨 Keyed, because these are rendered among siblings inside lists that
- * Mithril treats as keyed fragments — an unkeyed vnode beside keyed ones
- * throws inside the renderer and blanks the whole surrounding block, with an
- * error naming Mithril and no file of ours.
+ * Render one slot. 🚨 Keyed, because these render inside keyed lists, and an
+ * unkeyed vnode beside keyed ones throws inside Mithril's renderer.
  */
-export function slotFor(name, attrs) {
-  return (slots[name] || [])
+export function slotFor(name: SlotName, attrs: Record<string, unknown>): Mithril.Vnode[] {
+  return slots[name]
     .slice()
     .sort((a, b) => (a.priority || 0) - (b.priority || 0))
-    .map((e) => {
+    .map((e): Mithril.Vnode | null => {
       const node = e.view(attrs);
 
-      return node ? { ...node, key: 'pro-' + e.key } : null;
+      return node ? ({ ...node, key: 'pro-' + e.key } as Mithril.Vnode) : null;
     })
-    .filter(Boolean);
+    .filter((node): node is Mithril.Vnode => node !== null);
 }

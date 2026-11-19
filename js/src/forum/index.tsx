@@ -5,11 +5,12 @@ import IndexPage from 'flarum/forum/components/IndexPage';
 
 import ServerList from './components/ServerList';
 import registerWidgetHosts from './hosts';
-import exposeApi from './api';
-import drainPanelQueue from './panels';
 import { hostedElsewhere } from './placement';
 
 export { default as extend } from './extend';
+
+// garrison-pro builds against this (`ext:ernestdefoe/garrison/forum/api`).
+export * as api from './api';
 
 /**
  * 🚨 Every host is optional. Garrison must render with none of the four widget
@@ -34,24 +35,7 @@ app.initializers.add('ernestdefoe-garrison', () => {
     });
   });
 
-  /*
-   * 🚨 Pro's panels are collected BEFORE anything renders.
-   *
-   * garrison-pro pushes onto a queue rather than calling in, because the two
-   * bundles are separate files and nothing orders them — see panels.ts. This
-   * drains whatever is already there and makes later pushes register straight
-   * away, so it does not matter which of the two loaded first.
-   */
-  /*
-   * 🚨 The API goes up BEFORE the queue is drained. A queued panel's view runs
-   * as soon as a page renders, and the first thing most of them do is reach for
-   * the shared store — publishing the surface afterwards would make that a race
-   * that only loses on a fast page load.
-   */
-  exposeApi();
-  drainPanelQueue();
-
-  registerWidgetHosts(app, (host) => <ServerList host={host} />);
+  registerWidgetHosts(app, (host: string) => <ServerList host={host} />);
 
   /*
    * The stock Flarum sidebar — the floor, and the only one that needs nothing
