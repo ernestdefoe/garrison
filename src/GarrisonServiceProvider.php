@@ -8,15 +8,19 @@ use ErnestDefoe\Garrison\Agent\TokenGuard;
 use ErnestDefoe\Garrison\Api\Controller\AdminController;
 use ErnestDefoe\Garrison\Api\Controller\ConsoleController;
 use ErnestDefoe\Garrison\Game\Artwork;
+use ErnestDefoe\Garrison\Health\HealthText;
 use ErnestDefoe\Garrison\Health\Heartbeat;
 use ErnestDefoe\Garrison\Health\Ladder;
 use ErnestDefoe\Garrison\Notification\Alerts;
 use ErnestDefoe\Garrison\Notification\Webhooks;
+use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Players\Tracker;
 use Flarum\Foundation\AbstractServiceProvider;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\Notification\NotificationSyncer;
 use Flarum\Settings\SettingsRepositoryInterface;
+use GuzzleHttp\Client;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Contracts\Filesystem\Factory;
 use Illuminate\Contracts\Queue\Queue;
 use Illuminate\Database\ConnectionInterface;
@@ -48,7 +52,8 @@ class GarrisonServiceProvider extends AbstractServiceProvider
         $this->container->singleton(Gateway::class, function ($container) {
             return new Gateway(
                 $container->make(ConnectionInterface::class),
-                $container->make(Tracker::class)
+                $container->make(Tracker::class),
+                $container->make(Repository::class)
             );
         });
 
@@ -66,7 +71,7 @@ class GarrisonServiceProvider extends AbstractServiceProvider
         $this->container->singleton(Webhooks::class, function ($container) {
             return new Webhooks(
                 $container->make(SettingsRepositoryInterface::class),
-                $container->make(LoggerInterface::class),
+                $container->make(Queue::class),
                 $container->make(TranslatorInterface::class),
                 $container->make(\Flarum\Http\UrlGenerator::class)
             );
@@ -108,7 +113,15 @@ class GarrisonServiceProvider extends AbstractServiceProvider
         });
 
         $this->container->singleton(Artwork::class, function ($container) {
-            return new Artwork($container->make(Factory::class));
+            return new Artwork(
+                $container->make(Factory::class),
+                // 🚨 A client of our own, not a container-wide binding of
+                // ClientInterface, which would change it for every extension.
+                $container->make(Client::class),
+                $container->make(Queue::class),
+                $container->make(Repository::class),
+                $container->make(LoggerInterface::class)
+            );
         });
 
         $this->container->singleton(AdminController::class, function ($container) {
@@ -119,5 +132,11 @@ class GarrisonServiceProvider extends AbstractServiceProvider
                 $container->make(Heartbeat::class)
             );
         });
+    }
+
+    public function boot(Entitled $entitled, TranslatorInterface $translator): void
+    {
+        Server::setEntitled($entitled);
+        Server::setHealthText(new HealthText($translator));
     }
 }

@@ -96,13 +96,14 @@ class HealthCommand extends AbstractCommand
          * 🚨 Artwork rides on the same tick rather than having its own
          * schedule. A server that reports a known game gets its logo without
          * anybody finding a button — which is how every other game panel
-         * behaves, and what an operator expects. Bounded by icon_attempts so a
-         * game whose artwork 404s is not fetched every minute for ever.
+         * behaves, and what an operator expects. The downloads themselves are
+         * queued (a few per tick), and bounded by icon_attempts so a game whose
+         * artwork 404s is not fetched every minute for ever.
          */
-        $got = $this->artwork->backfill();
+        $queued = $this->artwork->backfill();
 
-        if ($got > 0) {
-            $this->info('fetched artwork for '.$got.' server(s)');
+        if ($queued > 0) {
+            $this->info('queued artwork for '.$queued.' server(s)');
         }
 
         /**
@@ -161,7 +162,7 @@ class HealthCommand extends AbstractCommand
 
         $this->heartbeat->beat();
 
-        if ($acted === 0 && $got === 0 && $closed === 0 && $expired === 0) {
+        if ($acted === 0 && $queued === 0 && $closed === 0 && $expired === 0) {
             $this->info('Nothing to do.');
         }
 

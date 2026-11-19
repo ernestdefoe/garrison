@@ -18,9 +18,9 @@ import assert from 'node:assert/strict';
 let redraws = 0;
 globalThis.m = { redraw: () => redraws++ };
 
-const { claim, release, hostedElsewhere, SIDEBAR } = await import('../src/forum/placement.js');
+const { claim, release, hostedElsewhere, SIDEBAR } = await import('../src/forum/placement.ts');
 
-/** placement.js keeps module state, so every test starts from a clean slate. */
+/** placement.ts keeps module state, so every test starts from a clean slate. */
 function reset(hosts) {
   for (const h of hosts) release(h);
   redraws = 0;

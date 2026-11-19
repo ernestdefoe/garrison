@@ -3,9 +3,9 @@
 namespace ErnestDefoe\Garrison\Model;
 
 use Carbon\Carbon;
+use ErnestDefoe\Garrison\Entitled;
 use ErnestDefoe\Garrison\Health\HealthText;
 use Flarum\Database\AbstractModel;
-use Flarum\Locale\TranslatorInterface;
 use Flarum\User\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -68,6 +68,26 @@ class Server extends AbstractModel
 {
     protected $table = 'garrison_servers';
 
+    /*
+     * 🚨 Set once at boot by GarrisonServiceProvider, the way core hands its
+     * models their collaborators (User::setHasher, User::setGate): a model is
+     * built by Eloquent, not the container, so it cannot take them in a
+     * constructor.
+     */
+    protected static ?Entitled $entitled = null;
+
+    protected static ?HealthText $healthText = null;
+
+    public static function setEntitled(Entitled $entitled): void
+    {
+        static::$entitled = $entitled;
+    }
+
+    public static function setHealthText(HealthText $healthText): void
+    {
+        static::$healthText = $healthText;
+    }
+
     /**
      * Only the servers this edition of Garrison covers.
      *
@@ -94,7 +114,12 @@ class Server extends AbstractModel
      */
     public function scopeEntitled(Builder $query): Builder
     {
-        $ids = resolve(\ErnestDefoe\Garrison\Entitled::class)->serverIds();
+        // Fails closed: an unset collaborator must never mean "no cap".
+        if (static::$entitled === null) {
+            throw new \LogicException('Server::setEntitled() was not called; GarrisonServiceProvider::boot() sets it.');
+        }
+
+        $ids = static::$entitled->serverIds();
 
         if ($ids === null) {
             return $query;
@@ -237,7 +262,11 @@ class Server extends AbstractModel
 
     private static function healthText(): HealthText
     {
-        return new HealthText(resolve(TranslatorInterface::class));
+        if (static::$healthText === null) {
+            throw new \LogicException('Server::setHealthText() was not called; GarrisonServiceProvider::boot() sets it.');
+        }
+
+        return static::$healthText;
     }
 
     /**

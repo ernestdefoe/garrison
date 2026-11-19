@@ -20,10 +20,14 @@ namespace ErnestDefoe\Garrison\Game;
 class RemoteImage
 {
     /**
+     * @param string|null $address set to the vetted address to connect to, so
+     *                             the fetch cannot resolve the name again
      * @return string|null the reason it was refused, or null if it is allowed
      */
-    public static function reject(string $url): ?string
+    public static function reject(string $url, ?string &$address = null): ?string
     {
+        $address = null;
+
         $parts = parse_url($url);
 
         if ($parts === false || empty($parts['host']) || empty($parts['scheme'])) {
@@ -65,6 +69,8 @@ class RemoteImage
                 return 'private_address';
             }
         }
+
+        $address = $addresses[0];
 
         return null;
     }

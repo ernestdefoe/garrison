@@ -16,12 +16,12 @@ export { default as extend } from './extend';
 
 /*
  * The page and the permissions are registered by the Admin extender in
- * extend.js. Nothing else has to happen at boot, but the initializer stays so
+ * extend.ts. Nothing else has to happen at boot, but the initializer stays so
  * the extension reports as initialised rather than as a silent no-op.
  */
 app.initializers.add('ernestdefoe-garrison', () => {
   /*
-   * Collect whatever garrison-pro queued for the admin panel. See slots.js:
+   * Collect whatever garrison-pro queued for the admin panel. See slots.ts:
    * the two bundles are separate files and nothing orders them, so pro pushes
    * and whichever side runs second drains.
    */

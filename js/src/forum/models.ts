@@ -27,14 +27,26 @@ import Model from 'flarum/common/Model';
  * that endpoint: two models of the same thing is how two surfaces end up
  * disagreeing about what a server is.
  */
-export class GarrisonServer extends Model {}
-
-Object.assign(GarrisonServer.prototype, {
-  name: Model.attribute('name'),
-  ref: Model.attribute('ref'),
-  game: Model.attribute('game'),
-  state: Model.attribute('state'),
-  health: Model.attribute('health'),
-  iconUrl: Model.attribute('iconUrl'),
-  isPublic: Model.attribute('isPublic'),
-});
+export class GarrisonServer extends Model {
+  name() {
+    return Model.attribute<string>('name').call(this);
+  }
+  ref() {
+    return Model.attribute<string>('ref').call(this);
+  }
+  game() {
+    return Model.attribute<string | null>('game').call(this);
+  }
+  state() {
+    return Model.attribute<string>('state').call(this);
+  }
+  health() {
+    return Model.attribute<string | null>('health').call(this);
+  }
+  iconUrl() {
+    return Model.attribute<string | null>('iconUrl').call(this);
+  }
+  isPublic() {
+    return Model.attribute<boolean>('isPublic').call(this);
+  }
+}

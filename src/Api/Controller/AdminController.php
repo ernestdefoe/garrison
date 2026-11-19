@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use ErnestDefoe\Garrison\Agent\TokenGuard;
 use ErnestDefoe\Garrison\Game\Artwork;
 use ErnestDefoe\Garrison\Game\Catalog;
+use ErnestDefoe\Garrison\Game\RemoteImage;
 use ErnestDefoe\Garrison\Health\Heartbeat;
 use ErnestDefoe\Garrison\Model\GarrisonAgent;
 use ErnestDefoe\Garrison\Model\Identity;
@@ -63,7 +64,8 @@ class AdminController implements RequestHandlerInterface
     protected function state(): ResponseInterface
     {
         return new JsonResponse([
-            'agents' => GarrisonAgent::query()->orderBy('name')->get()->map(fn (GarrisonAgent $a) => [
+            // withCount: the server totals come in the same query, not one per agent.
+            'agents' => GarrisonAgent::query()->withCount('servers')->orderBy('name')->get()->map(fn (GarrisonAgent $a) => [
                 'id' => $a->id,
                 'name' => $a->name,
                 'version' => $a->version,
@@ -72,7 +74,7 @@ class AdminController implements RequestHandlerInterface
                 'drivers' => $a->driverList(),
                 'lastSeenAt' => $a->last_seen_at?->toIso8601String(),
                 'late' => $a->isLate(),
-                'servers' => $a->servers()->count(),
+                'servers' => (int) $a->servers_count,
             ])->values()->all(),
 
             'servers' => Server::query()->orderBy('name')->get()->map(fn (Server $s) => [
@@ -284,11 +286,16 @@ class AdminController implements RequestHandlerInterface
     }
 
     /**
-     * Fetch the game's real logo now, on request.
+     * Fetch the game's real logo, on request.
      *
      * The same service the scheduler uses, so a manual fetch and an automatic
      * one cannot drift apart — one of them being subtly different is how a
      * "try again" button becomes the only one that works.
+     *
+     * 🚨 QUEUED, answered 202. The download is somebody else's server and can
+     * take seconds; it must not hold this PHP worker. The address is vetted
+     * here first, so a bad one is refused at once with a reason, and vetted
+     * again by the job.
      */
     protected function fetchIcon(ServerRequestInterface $request): ResponseInterface
     {
@@ -297,12 +304,6 @@ class AdminController implements RequestHandlerInterface
         if ($server === null) {
             return new JsonResponse(['errors' => [['code' => 'not_found']]], 404);
         }
-
-        // A manual fetch clears the attempt count: the operator is explicitly
-        // asking, and refusing because an automatic attempt failed yesterday
-        // would be a button that does nothing.
-        $server->icon_attempts = 0;
-        $server->save();
 
         /**
          * An operator-supplied URL covers every game Garrison has no catalogue
@@ -313,27 +314,28 @@ class AdminController implements RequestHandlerInterface
         $given = trim((string) (($request->getParsedBody() ?? [])['url'] ?? ''));
 
         if ($given !== '') {
-            $reason = null;
-            $url = $this->artwork->fetchFrom($server, $given, $reason);
+            $reason = RemoteImage::reject($given);
 
-            if ($url === null) {
+            if ($reason !== null) {
                 throw new ValidationException([
-                    'icon' => $this->translator->trans('ernestdefoe-garrison.api.errors.'.($reason ?: 'fetch_failed')),
+                    'icon' => $this->translator->trans('ernestdefoe-garrison.api.errors.'.$reason),
                 ]);
             }
-
-            return new JsonResponse(['iconUrl' => $url]);
-        }
-
-        $url = $this->artwork->fetch($server);
-
-        if ($url === null) {
+        } elseif (Catalog::artworkCandidates($server->game) === []) {
             throw new ValidationException([
                 'icon' => $this->translator->trans('ernestdefoe-garrison.api.errors.fetch_failed'),
             ]);
         }
 
-        return new JsonResponse(['iconUrl' => $url]);
+        // A manual fetch clears the attempt count: the operator is explicitly
+        // asking, and refusing because an automatic attempt failed yesterday
+        // would be a button that does nothing.
+        $server->icon_attempts = 0;
+        $server->save();
+
+        $this->artwork->queueFetch($server, $given !== '' ? $given : null);
+
+        return new JsonResponse(['queued' => true], 202);
     }
 
     /**

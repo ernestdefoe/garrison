@@ -188,6 +188,20 @@ will check nothing and restart nothing, silently:
 
 Garrison tells you on its admin page if it is missing.
 
+🚨 **Each paired host keeps one PHP worker busy.** The agent long-polls: the
+forum holds its request open for up to 25 seconds and answers the moment a
+command is queued, which is what lets Garrison work with plain `composer
+require` and no extra gateway process. The cost is one PHP-FPM worker per paired
+host for as long as it is connected. Raise `pm.max_children` by at least the
+number of hosts you pair (a default pool of 5–10 workers with five hosts leaves
+little room for forum traffic). Your web server and PHP must also let a request
+run for 30 seconds (`fastcgi_read_timeout`, `max_execution_time`); if they cut
+it shorter, the agent's polls fail and it retries with a back-off.
+
+Logo downloads and Discord/webhook posts run on Flarum's queue, never inside a
+page load. With a queue worker running they happen in the background; without
+one, Flarum runs them inline in the scheduler tick.
+
 ## Garrison Pro
 
 **$99/year or $12/month.** A separate package under a commercial licence, which
@@ -230,6 +244,7 @@ licensing. See **[docs/entitlement.md](docs/entitlement.md)**.
 - PHP **8.3+**
 - A game host you can run a small binary on (Linux x86-64 or arm64)
 - Docker **optional**
+- One spare PHP worker per paired host (see Installing)
 
 No other Flarum extension is required.
 

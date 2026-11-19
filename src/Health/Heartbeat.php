@@ -3,6 +3,7 @@
 namespace ErnestDefoe\Garrison\Health;
 
 use Carbon\Carbon;
+use ErnestDefoe\Garrison\Support\Time;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Illuminate\Contracts\Queue\Queue;
 
@@ -151,18 +152,8 @@ class Heartbeat
 
     protected function at(string $key): ?Carbon
     {
-        $raw = $this->settings->get($key);
-
-        if (empty($raw)) {
-            return null;
-        }
-
-        try {
-            return Carbon::parse($raw);
-        } catch (\Throwable) {
-            // A setting somebody edited by hand is not worth a 500 on the
-            // admin page that would show them what they broke.
-            return null;
-        }
+        // A setting somebody edited by hand is not worth a 500 on the admin
+        // page that would show them what they broke: unreadable is null.
+        return Time::parse($this->settings->get($key));
     }
 }

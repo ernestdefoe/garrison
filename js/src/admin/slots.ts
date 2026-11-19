@@ -1,7 +1,7 @@
 /**
  * Where garrison-pro adds to the admin panel.
  *
- * 🚨 The same queue as the forum's panels.js, and for the same two reasons:
+ * 🚨 The same queue as the forum's panels.ts, and for the same two reasons:
  * the free package must not CONTAIN the paid components (that is what makes
  * this open core rather than a licence check in MIT code), and nothing orders
  * the two bundles, so pro pushes and whichever side runs second drains.

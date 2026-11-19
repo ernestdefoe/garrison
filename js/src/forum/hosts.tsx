@@ -28,7 +28,7 @@ function flarumGlobal() {
  *
  * 🚨 Registering with a host is NOT placing a widget in it. Every host here
  * gives the operator the OPTION of a Garrison widget; whether they took it is
- * answered later, by placement.js, from mounts that actually exist. An earlier
+ * answered later, by placement.ts, from mounts that actually exist. An earlier
  * version answered it here — and a forum with Bespoke installed but no
  * Garrison block placed got no widget anywhere at all, because the stock
  * sidebar had stood down for a placement nobody made.
@@ -84,7 +84,7 @@ function registerFofWidget(app, makeContent) {
       key: 'garrisonServers',
       component: GarrisonServersWidget,
       // 🚨 Opt-in: shown only where the admin placed it in FoF's layout editor
-      // (see common/fofWidgets.js). Until then the stock sidebar carries it.
+      // (see common/fofWidgets.ts). Until then the stock sidebar carries it.
       isDisabled: () => !placed(app, 'ernestdefoe-garrison', 'garrisonServers'),
       isUnique: true,
       placement: 'end',

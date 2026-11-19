@@ -7,6 +7,9 @@ use ErnestDefoe\Garrison\Model\Command;
 use ErnestDefoe\Garrison\Model\GarrisonAgent;
 use ErnestDefoe\Garrison\Model\Server;
 use ErnestDefoe\Garrison\Players\Tracker;
+use ErnestDefoe\Garrison\Support\Time;
+use Illuminate\Contracts\Cache\LockProvider;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Database\ConnectionInterface;
 
 /**
@@ -26,11 +29,14 @@ use Illuminate\Database\ConnectionInterface;
  * forum holds the request open for a few seconds, and answers the moment
  * something is queued. Measured on the dev host: `max_execution_time=0` under
  * FPM and `fastcgi_read_timeout 900`, so holding a request for 25 seconds is
- * comfortable — and where a host will not allow it, the agent falls back to
- * short polling and the product still works, just less promptly.
+ * comfortable. A host that cuts requests shorter makes the poll fail, and the
+ * agent retries with a back-off (see the README's Installing section).
  *
  * What this keeps: the agent still dials OUT, so a game host needs no inbound
- * port. What it costs: console output is near-real-time rather than instant.
+ * port. What it costs: console output is near-real-time rather than instant,
+ * and each connected agent occupies one PHP worker for its poll window. The
+ * README's Installing section tells operators to size `pm.max_children` for
+ * that.
  * A gateway can be added later as an OPTIONAL upgrade for people who want
  * sub-second streaming; it must never be the only way in.
  */
@@ -52,7 +58,8 @@ class Gateway
 
     public function __construct(
         protected ConnectionInterface $db,
-        protected Tracker $tracker
+        protected Tracker $tracker,
+        protected Repository $cache
     ) {
     }
 
@@ -81,17 +88,34 @@ class Gateway
     /**
      * Claim every queued command for this agent, marking them delivered.
      *
-     * 🚨 Marked delivered in the SAME transaction that reads them. Two polls
-     * can overlap — a slow network leaves the previous request still running
-     * when the agent gives up and redials — and without this both would be
-     * handed the same restart. Restarting a server twice is a visible fault;
-     * doing it because of our own retry is an embarrassing one.
+     * 🚨 Claimed under a per-agent cache lock, and marked delivered in the
+     * same transaction that reads them. Two polls can overlap — a slow network
+     * leaves the previous request still running when the agent gives up and
+     * redials — and without this both would be handed the same restart.
+     * `lockForUpdate()` alone is not enough: SQLite ignores it, so the cache
+     * lock is what makes the claim exclusive on every database.
+     *
+     * 🚨 `get()`, never `block()`: if the other poll holds the lock it is
+     * already claiming this agent's commands, so this one simply finds none
+     * on this tick instead of waiting.
+     *
+     * 🚨 A cheap `exists()` first. This runs every tick of a parked poll, and
+     * almost every tick has nothing queued; taking a lock and a transaction to
+     * learn that would be most of the poll's cost.
      *
      * @return array<int, Command>
      */
     public function takeQueued(GarrisonAgent $agent): array
     {
-        return $this->db->transaction(function () use ($agent) {
+        $queued = Command::query()
+            ->where('agent_id', $agent->id)
+            ->where('status', 'queued');
+
+        if (! $queued->exists()) {
+            return [];
+        }
+
+        $claim = fn () => $this->db->transaction(function () use ($agent) {
             $commands = Command::query()
                 ->where('agent_id', $agent->id)
                 ->where('status', 'queued')
@@ -110,6 +134,16 @@ class Gateway
 
             return $commands->all();
         });
+
+        $store = $this->cache->getStore();
+
+        if (! $store instanceof LockProvider) {
+            // Every cache store Flarum ships (file, redis, database, array)
+            // provides locks; a custom one that does not keeps the row lock.
+            return $claim();
+        }
+
+        return $store->lock('garrison.agent.'.$agent->id.'.claim', 10)->get($claim) ?: [];
     }
 
     /**
@@ -145,8 +179,8 @@ class Gateway
     /**
      * Fold a status report into the cached server row.
      *
-     * 🚨 updateOrCreate keyed on (agent_id, ref) and NOT on anything the agent
-     * chose freely. An agent cannot introduce a server under another agent's
+     * 🚨 Keyed on (agent_id, ref) and NOT on anything the agent chose
+     * freely. An agent cannot introduce a server under another agent's
      * id, and it cannot rename its way into a row that is not its own.
      */
     public function recordStatus(GarrisonAgent $agent, array $report): void
@@ -198,20 +232,7 @@ class Gateway
          * a remote process is checked here, not trusted to have been checked
          * over there.
          */
-        $server->running_since = null;
-
-        if (! empty($report['since'])) {
-            try {
-                $since = Carbon::parse($report['since']);
-
-                if ($since->year > 2000) {
-                    $server->running_since = $since;
-                }
-            } catch (\Throwable) {
-                // An unparseable timestamp is not worth failing a whole status
-                // report over; the rest of it is still useful.
-            }
-        }
+        $server->running_since = Time::fromAgent($report['since'] ?? null);
 
         if (isset($report['stats']) && is_array($report['stats'])) {
             $stats = $report['stats'];
@@ -295,23 +316,7 @@ class Gateway
             $server->offsite_last_ok = ! empty($offsite['lastOk']);
             $server->offsite_last_error = empty($offsite['lastError']) ? null : (string) $offsite['lastError'];
 
-            $server->offsite_last_at = null;
-
-            if (! empty($offsite['lastAt'])) {
-                try {
-                    $at = Carbon::parse($offsite['lastAt']);
-
-                    // The same year guard the running_since field needs: a Go
-                    // zero time marshals as 0001-01-01 and PHP parses it
-                    // happily, which once put "Dec 31, 0000" on a status page.
-                    if ($at->year > 2000) {
-                        $server->offsite_last_at = $at;
-                    }
-                } catch (\Throwable) {
-                    // An unparseable timestamp is not worth failing a whole
-                    // status report over.
-                }
-            }
+            $server->offsite_last_at = Time::fromAgent($offsite['lastAt'] ?? null);
         } else {
             $server->offsite_configured = false;
             $server->offsite_bucket = null;
@@ -438,11 +443,8 @@ class Gateway
              * being assumed.
              */
             if (is_string($data)) {
-                try {
-                    $data = json_decode($data, true, 512, JSON_THROW_ON_ERROR);
-                } catch (\JsonException) {
-                    continue;
-                }
+                // Malformed JSON decodes to null and is skipped just below.
+                $data = json_decode($data, true);
             }
 
             if (! is_array($data) || ! isset($data['server'], $data['text'])) {
@@ -479,23 +481,9 @@ class Gateway
                 continue;
             }
 
-            $at = Carbon::now();
-
-            if (! empty($line['at'])) {
-                try {
-                    $parsed = Carbon::parse($line['at']);
-
-                    // 🚨 Same guard as running_since: a zero time from the far
-                    // end parses cleanly and would file a console line under
-                    // the year 1, where nothing will ever find it again.
-                    if ($parsed->year > 2000) {
-                        $at = $parsed;
-                    }
-                } catch (\Throwable) {
-                    // Keep the line, lose the timestamp. Output with an
-                    // approximate time beats no output.
-                }
-            }
+            // Keep the line even when its time is unreadable: output with an
+            // approximate time beats no output.
+            $at = Time::fromAgent($line['at'] ?? null) ?? Carbon::now();
 
             $rows[] = [
                 'agent_id' => $agent->id,

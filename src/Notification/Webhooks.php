@@ -6,7 +6,7 @@ use ErnestDefoe\Garrison\Model\Server;
 use Flarum\Http\UrlGenerator;
 use Flarum\Locale\TranslatorInterface;
 use Flarum\Settings\SettingsRepositoryInterface;
-use Psr\Log\LoggerInterface;
+use Illuminate\Contracts\Queue\Queue;
 
 /**
  * Posts incidents to Discord, or to any URL that accepts JSON.
@@ -20,7 +20,7 @@ class Webhooks
 {
     public function __construct(
         protected SettingsRepositoryInterface $settings,
-        protected LoggerInterface $log,
+        protected Queue $queue,
         protected TranslatorInterface $translator,
         protected UrlGenerator $url
     ) {
@@ -52,7 +52,7 @@ class Webhooks
                 'text' => $text,
             ];
 
-        $this->post($url, $body);
+        $this->queue->push(new PostWebhookJob($url, $body));
     }
 
     /**
@@ -94,32 +94,5 @@ class Webhooks
         ]).($summary && in_array($state, ['unready', 'down'], true)
             ? ' — '.$summary
             : '');
-    }
-
-    protected function post(string $url, array $body): void
-    {
-        $payload = json_encode($body);
-
-        $context = stream_context_create([
-            'http' => [
-                'method' => 'POST',
-                'header' => "Content-Type: application/json\r\nUser-Agent: Garrison/1.0\r\n",
-                'content' => $payload,
-                // 🚨 Short, and failures are swallowed below. A webhook is a
-                // courtesy: an unreachable Discord must never hold up the
-                // scheduled tick that is trying to FIX the server, which is
-                // the actually important thing happening at that moment.
-                'timeout' => 5,
-                'ignore_errors' => true,
-            ],
-        ]);
-
-        $result = @file_get_contents($url, false, $context);
-
-        if ($result === false) {
-            // Logged, not thrown. Nothing about a failed notification should
-            // stop remediation.
-            $this->log->info('garrison: webhook post failed');
-        }
     }
 }

@@ -459,6 +459,7 @@ ernestdefoe-garrison:
     logo_url: Or paste an image address
     logo_url_help: For games Garrison does not know, paste a link to the logo. It is downloaded and kept here, so it cannot break later.
     fetch: Fetch
+    fetch_logo_failed: Could not fetch that image. Upload one instead.
 
     incidents: Recent incidents
     no_incidents: Nothing has gone wrong yet.

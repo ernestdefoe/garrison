@@ -17,10 +17,9 @@ use Symfony\Contracts\Translation\TranslatorInterface;
  * client-only and read the same resolved snapshot through the API, so the gate
  * is written once and cannot be open on one surface and shut on another.
  *
- * 🚨 This class is referenced from extend.php only when Page Builder is
- * installed, but it must EXIST unconditionally — a class_exists guard around
- * the extender does not save a forum from a fatal if the class it names is
- * missing.
+ * 🚨 extend.php names this class only inside an Extend\Conditional for Page
+ * Builder, so it is never loaded (and its Page Builder interface never
+ * autoloaded) on a forum without Page Builder enabled.
  */
 class ServerStatusBlock implements BlockInterface
 {

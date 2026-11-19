@@ -31,11 +31,11 @@ export default class Console extends Component {
     super.oncreate(vnode);
 
     this.scroller = vnode.dom.querySelector('.GarrisonConsole-out');
-    this.fetch();
+    this.poll();
     // A background tab is not reading the console, so it does not ask; the
     // next tick after it is shown catches up from `since`.
     this.timer = setInterval(() => {
-      if (!document.hidden) this.fetch();
+      if (!document.hidden) this.poll();
     }, 5000);
   }
 
@@ -57,7 +57,7 @@ export default class Console extends Component {
     }
   }
 
-  fetch() {
+  poll() {
     const url = app.forum.attribute('apiUrl') + '/garrison/servers/' + this.attrs.server.id + '/console' + (this.since ? '?since=' + this.since : '');
 
     return app

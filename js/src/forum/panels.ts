@@ -7,7 +7,7 @@
  * A build that shipped Backups and then hid it would be a licence check with
  * extra steps, and this bundle is MIT, so anybody could delete the check.
  *
- * 🚨 A QUEUE, not a function to call, and for the same reason hosts.js uses
+ * 🚨 A QUEUE, not a function to call, and for the same reason hosts.tsx uses
  * one: the two bundles are separate files and nothing orders them. Pro may
  * register before this module has ever run. So pro always pushes onto an array
  * that it creates if absent, and whichever side runs second drains it.

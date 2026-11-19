@@ -1,63 +1,25 @@
 import app from 'flarum/forum/app';
 import { extend } from 'flarum/common/extend';
 
-import LinkButton from 'flarum/common/components/LinkButton';
 import IndexPage from 'flarum/forum/components/IndexPage';
 
-import { GarrisonServer } from './models';
-import ServerIncidentNotification from './components/ServerIncidentNotification';
 import ServerList from './components/ServerList';
 import registerWidgetHosts from './hosts';
 import exposeApi from './api';
 import drainPanelQueue from './panels';
 import { hostedElsewhere } from './placement';
 
-// The two pages load on demand, together (see garrison-pages.js).
-const page = (name) => () => import('./garrison-pages').then((pages) => ({ default: pages[name] }));
-const ServersPage = page('ServersPage');
-const ServerPage = page('ServerPage');
+export { default as extend } from './extend';
 
 /**
  * 🚨 Every host is optional. Garrison must render with none of the four widget
  * frameworks installed, and must not double up when several are.
  */
 app.initializers.add('ernestdefoe-garrison', () => {
-  app.routes.garrison = { path: '/garrison', component: ServersPage };
-
-  /*
-   * 🚨 `:id`, and deliberately not `:server`.
-   *
-   * Mithril reserves a handful of route parameter names, and a collision does
-   * not error — the page simply renders nothing, which reads as a component
-   * that was never finished. `id` is the safe, conventional choice and matches
-   * what every core Flarum route uses.
-   *
-   * 🚨 This ALSO needs registering server-side, in extend.php. Without that,
-   * clicking through from the list works — Mithril handles it — and loading
-   * the URL directly, refreshing on it, or following the link out of an alert
-   * email returns a bare 404. Which is precisely the case this page exists
-   * for: the whole point of a per-server URL is that something else links to
-   * it.
-   */
-  app.routes['garrison.server'] = { path: '/garrison/s/:id', component: ServerPage };
-
-  /*
-   * 🚨 Without this, the notification list throws `this.models[...] is not a
-   * constructor` and dies — taking every other extension's notifications with
-   * it. See models.js.
-   */
-  app.store.models['garrison-servers'] = GarrisonServer;
-
-  /*
-   * 🚨 Keyed by the blueprint's getType(). A typo here is silent: the row
-   * renders empty, the unread badge still counts it, and nothing logs.
-   */
-  app.notificationComponents.garrisonServerIncident = ServerIncidentNotification;
-
   /*
    * 🚨 And the row in the user's own notification preferences.
    *
-   * Registering the component makes the alert RENDER; this makes it
+   * Registering the component (extend.ts) makes the alert RENDER; this makes it
    * CONTROLLABLE. Without it the preference still exists — the extender
    * registered its default — but there is no checkbox anywhere that reads or
    * writes it, so somebody being paged about a server they don't run has no
@@ -76,7 +38,7 @@ app.initializers.add('ernestdefoe-garrison', () => {
    * 🚨 Pro's panels are collected BEFORE anything renders.
    *
    * garrison-pro pushes onto a queue rather than calling in, because the two
-   * bundles are separate files and nothing orders them — see panels.js. This
+   * bundles are separate files and nothing orders them — see panels.ts. This
    * drains whatever is already there and makes later pushes register straight
    * away, so it does not matter which of the two loaded first.
    */

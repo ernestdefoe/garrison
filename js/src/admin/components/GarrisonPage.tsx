@@ -534,8 +534,42 @@ export default class GarrisonPage extends ExtensionPage {
       });
   }
 
+  /**
+   * 🚨 The forum QUEUES the download (it is somebody else's server, and must
+   * not hold a PHP worker) and answers 202. So the new logo is looked for in
+   * the admin state a few times, and only then called a failure.
+   */
   fetchLogo(server, url) {
     this.fetching = server.id;
+    const before = server.iconUrl;
+
+    const done = (iconUrl) => {
+      this.fetching = null;
+      if (iconUrl) {
+        server.iconUrl = iconUrl;
+        server.logoUrlDraft = '';
+      } else {
+        app.alerts.show({ type: 'error' }, this.t('fetch_logo_failed'));
+      }
+      m.redraw();
+    };
+
+    const look = (triesLeft) =>
+      app
+        .request({ method: 'GET', url: app.forum.attribute('apiUrl') + '/garrison/admin/state' })
+        .then((res) => {
+          const fresh = (res.servers || []).find((s) => s.id === server.id);
+
+          if (fresh && fresh.iconUrl && fresh.iconUrl !== before) return done(fresh.iconUrl);
+          if (triesLeft <= 0) return done(null);
+
+          setTimeout(() => look(triesLeft - 1), 2000);
+        })
+        .catch(() => {
+          // app.request already showed the alert; just stop the spinner.
+          this.fetching = null;
+          m.redraw();
+        });
 
     app
       .request({
@@ -543,19 +577,16 @@ export default class GarrisonPage extends ExtensionPage {
         url: app.forum.attribute('apiUrl') + '/garrison/admin/servers/' + server.id + '/fetch-icon',
         body: url ? { url } : {},
       })
-      .then((res) => {
-        server.iconUrl = res.iconUrl;
-        server.logoUrlDraft = '';
-        this.fetching = null;
-        m.redraw();
-      })
-      .catch(() => {
-        // The error surfaces through Flarum's own alert; clearing the spinner
-        // is all that is left to do, and leaving it spinning would be the
-        // worse failure.
-        this.fetching = null;
-        m.redraw();
-      });
+      .then(
+        () => look(10),
+        () => {
+          // The error surfaces through Flarum's own alert; clearing the spinner
+          // is all that is left to do, and leaving it spinning would be the
+          // worse failure.
+          this.fetching = null;
+          m.redraw();
+        }
+      );
   }
 
   uploadIcon(server, file) {

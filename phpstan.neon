@@ -18,3 +18,10 @@ parameters:
         # ernestdefoe/page-builder, a private package CI cannot install. It is
         # only loaded when Page Builder is present (see extend.php).
         - src/Widget/ServerStatusBlock.php
+    ignoreErrors:
+        # The same private package: extend.php names its extender only inside
+        # Extend\Conditional, which runs it when Page Builder is enabled.
+        -
+            identifier: class.notFound
+            path: extend.php
+            message: '#Ernestdefoe\\PageBuilder\\Extend\\PageBuilderBlock#'

@@ -18,7 +18,7 @@ use ErnestDefoe\Garrison\Notification\ServerIncidentBlueprint;
 use Flarum\Extend;
 use Illuminate\Console\Scheduling\Event;
 
-$extenders = [
+return [
     (new Extend\ServiceProvider())->register(GarrisonServiceProvider::class),
 
     new Extend\Locales(__DIR__.'/resources/locale'),
@@ -195,24 +195,19 @@ $extenders = [
 
     (new Extend\Settings())
         ->serializeToForum('garrisonWebhookConfigured', 'ernestdefoe-garrison.webhook_url', fn ($v) => ! empty($v)),
+
+    /*
+     * 🚨 Widget hosts are OPTIONAL COLLABORATORS. Garrison must work with none
+     * of the four installed and with all four. The JS side resolves
+     * fof/forum-widgets-core and Bespoke through their own runtime registries;
+     * only Page Builder needs a PHP extender, because its contract has a server
+     * half.
+     *
+     * The closure is only called when Page Builder is enabled, so its class is
+     * never loaded on a forum that does not have it.
+     */
+    (new Extend\Conditional())
+        ->whenExtensionEnabled('ernestdefoe-page-builder', fn () => [
+            new \Ernestdefoe\PageBuilder\Extend\PageBuilderBlock(\ErnestDefoe\Garrison\Widget\ServerStatusBlock::class),
+        ]),
 ];
-
-/*
- * 🚨 Widget hosts are OPTIONAL COLLABORATORS, registered conditionally.
- *
- * Garrison must work with none of the four installed and with all four
- * installed. The JS side resolves fof/forum-widgets-core and Bespoke through
- * their own runtime registries; only Page Builder needs a PHP extender,
- * because it is the one whose contract has a server half.
- *
- * class_exists rather than an extension-status lookup: this file is evaluated
- * before the extension manager is usable, and a hard reference to a class that
- * may not be installed is a fatal at boot for everybody.
- */
-if (class_exists(\Ernestdefoe\PageBuilder\Extend\PageBuilderBlock::class)) {
-    $extenders[] = new \Ernestdefoe\PageBuilder\Extend\PageBuilderBlock(
-        \ErnestDefoe\Garrison\Widget\ServerStatusBlock::class
-    );
-}
-
-return $extenders;

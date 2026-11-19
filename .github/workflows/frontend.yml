@@ -10,6 +10,9 @@ jobs:
       enable_prettier: true
       enable_typescript: false
       enable_tests: true
+      # Node 22.6+ runs the TypeScript placement test directly (type
+      # stripping); the reusable workflow defaults to 20.
+      node_version: 26
 
       frontend_directory: ./js
       backend_directory: .
