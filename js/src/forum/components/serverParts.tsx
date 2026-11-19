@@ -19,11 +19,15 @@ const tr = (key: string, params: Record<string, unknown> = {}) => app.translator
  * The summary is the first failing check's name (chosen so on the agent, for
  * readers who see only the state), so it is not printed again beside a check
  * list that already holds it.
+ *
+ * 🚨 `key` only where the siblings are keyed (the server page): Mithril
+ * refuses a fragment that mixes keyed and unkeyed children, and the card's
+ * are unkeyed.
  */
-export function healthBanner(s: GarrisonServerRow, running: boolean): Mithril.Vnode | null {
+export function healthBanner(s: GarrisonServerRow, running: boolean, key?: string): Mithril.Vnode | null {
   if (s.needsAttention) {
     return (
-      <div className="GarrisonHealth GarrisonHealth--attention" key="health">
+      <div className="GarrisonHealth GarrisonHealth--attention" key={key}>
         <strong>{tr('health.attention')}</strong>
         <span>{tr('health.attention_detail')}</span>
         {failingChecks(s)}
@@ -35,7 +39,7 @@ export function healthBanner(s: GarrisonServerRow, running: boolean): Mithril.Vn
     const duplicated = (s.healthChecks || []).some((c) => c.name === s.healthSummary);
 
     return (
-      <div className="GarrisonHealth GarrisonHealth--unready" key="health">
+      <div className="GarrisonHealth GarrisonHealth--unready" key={key}>
         <strong>{tr('health.unready')}</strong>
         {s.healthSummary && !duplicated ? <span>{s.healthSummary}</span> : null}
         {failingChecks(s)}
@@ -45,7 +49,7 @@ export function healthBanner(s: GarrisonServerRow, running: boolean): Mithril.Vn
 
   if (running && (s.health === 'unknown' || !s.health)) {
     return (
-      <p className="GarrisonHealth GarrisonHealth--unknown" key="health">
+      <p className="GarrisonHealth GarrisonHealth--unknown" key={key}>
         {tr('health.unchecked')}
       </p>
     );

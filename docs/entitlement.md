@@ -130,19 +130,19 @@ Flarum does not boot the providers of DISABLED extensions — an operator who
 installs pro and switches it off must get the free tier, and a sniff would light
 every paid feature back up silently.
 
-**JS:** pro PUSHES onto a queue; garrison drains it. `GarrisonPanelQueue` for the
-server page, `GarrisonAdminQueue` for the admin panel (three slots: page, host,
-server). 🚨 A queue rather than a function call because the two bundles are
-separate files and nothing orders them — pro's may evaluate first. Same pattern
-garrison's widget hosts already use.
+**JS:** pro imports Garrison's module API through Flarum's registry:
+`ext:ernestdefoe/garrison/forum/api` (`registerPanel`, plus the shared store:
+`command`, `awaitCommand`, `refresh`, `subscribe`, `byId`, and the `bytes` and
+`duration` formatters) and `ext:ernestdefoe/garrison/admin/api`
+(`registerAdminSlot`, three slots: page, host, server). Flarum evaluates
+Garrison's bundle first because pro depends on it.
 
-Garrison also publishes a small runtime surface, `globalThis.Garrison`
-(`command`, `awaitCommand`, `refresh`, `subscribe`, `byId`, `bytes`, `duration`).
-🚨 This exists so pro does not carry its own copy of the store: the store is an
-INSTANCE — one poll loop, one cache — and a second copy would double the request
-rate on exactly the forums that paid. Pure helpers may be copied; instances must
-be shared. It is a published interface: the two packages can be on different
-versions on a real forum, so add to it rather than changing it.
+🚨 The store is shared, never copied: it is an INSTANCE (one poll loop, one
+cache), and a second copy would double the request rate on exactly the forums
+that paid. It is a published interface: the two packages can be on different
+versions on a real forum, so add to it rather than changing it. When it does
+change, Garrison's composer.json `conflict` keeps older pro builds off (1.7
+requires garrison-pro 1.1 or later, the first build on the module API).
 
 ### The agent stays MIT and stays whole
 

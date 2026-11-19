@@ -86,7 +86,7 @@ export default class ServerPage extends Page {
     return [
       this.back(),
       this.head(s),
-      healthBanner(s, running),
+      healthBanner(s, running, 'health'),
       this.players(s, running),
       this.join(s),
       <dl className="GarrisonServerPage-facts" key="facts">
