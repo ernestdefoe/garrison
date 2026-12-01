@@ -3,7 +3,7 @@
 namespace ErnestDefoe\Garrison\Widget;
 
 use ErnestDefoe\Garrison\Model\Server;
-use Ernestdefoe\PageBuilder\Block\BlockInterface;
+use ErnestDefoe\PageBuilder\Block\BlockInterface;
 use Flarum\User\User;
 use Symfony\Contracts\Translation\TranslatorInterface;
 

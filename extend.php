@@ -209,8 +209,8 @@ $extenders = [
  * before the extension manager is usable, and a hard reference to a class that
  * may not be installed is a fatal at boot for everybody.
  */
-if (class_exists(\Ernestdefoe\PageBuilder\Extend\PageBuilderBlock::class)) {
-    $extenders[] = new \Ernestdefoe\PageBuilder\Extend\PageBuilderBlock(
+if (class_exists(\ErnestDefoe\PageBuilder\Extend\PageBuilderBlock::class)) {
+    $extenders[] = new \ErnestDefoe\PageBuilder\Extend\PageBuilderBlock(
         \ErnestDefoe\Garrison\Widget\ServerStatusBlock::class
     );
 }
