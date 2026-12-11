@@ -4,7 +4,7 @@ import Notification from 'flarum/forum/components/Notification';
 /**
  * "Bare-metal stand-in stopped accepting players."
  *
- * 🚨 REGISTERED IN app.notificationComponents OR IT RENDERS AS AN EMPTY ROW.
+ * 🚨 REGISTERED WITH Extend.Notification (index.js) OR IT RENDERS AS AN EMPTY ROW.
  *
  * Flarum looks the component up by the blueprint's type string. A missing
  * entry is not an error anywhere: the notification list draws a blank line,

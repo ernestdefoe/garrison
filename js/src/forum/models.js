@@ -20,21 +20,13 @@ import Model from 'flarum/common/Model';
  * layer up, and it fails just as far from its cause. Both halves are needed:
  * the resource makes the subject serializable, this makes it constructible.
  *
+ * Its attributes are declared with Extend.Model in index.js.
+ *
  * 🚨 Garrison's own UI does NOT read servers through the store — the status
  * page and every widget read the plain-JSON list endpoint, which shapes each
- * row per-actor. So the attributes here are only the ones the JSON:API
- * resource actually publishes, and nothing in this file should grow to mirror
+ * row per-actor. So the attributes declared are only the ones the JSON:API
+ * resource actually publishes, and nothing should grow to mirror
  * that endpoint: two models of the same thing is how two surfaces end up
  * disagreeing about what a server is.
  */
 export class GarrisonServer extends Model {}
-
-Object.assign(GarrisonServer.prototype, {
-  name: Model.attribute('name'),
-  ref: Model.attribute('ref'),
-  game: Model.attribute('game'),
-  state: Model.attribute('state'),
-  health: Model.attribute('health'),
-  iconUrl: Model.attribute('iconUrl'),
-  isPublic: Model.attribute('isPublic'),
-});
