@@ -102,7 +102,7 @@
   font-variant-numeric: tabular-nums;
   // Pushed right when it shares the line, and simply on the next line when it
   // cannot. Never truncated: a status cut to "N" says nothing at all.
-  margin-left: auto;
+  margin-inline-start: auto;
   white-space: nowrap;
 }
 
@@ -278,7 +278,7 @@
 .GarrisonControls-error {
   color: var(--error-color);
   font-size: 12px;
-  margin-right: 4px;
+  margin-inline-end: 4px;
 }
 
 /* ---------- game marks ---------- */
@@ -1010,4 +1010,10 @@
   .GarrisonServer-health {
     display: none;
   }
+}
+
+// Right-to-left: the back chevron and a closed console's caret point the reading direction.
+:dir(rtl) .GarrisonServerPage-back .fa-chevron-left,
+.GarrisonCard-consoleToggle:dir(rtl) .fa-caret-right {
+  transform: scaleX(-1);
 }
